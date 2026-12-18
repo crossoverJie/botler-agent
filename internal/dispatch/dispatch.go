@@ -13,6 +13,8 @@ import (
 	"github.com/crossoverJie/botler-agent/internal/agentrt"
 	"github.com/crossoverJie/botler-agent/internal/config"
 	"github.com/crossoverJie/botler-agent/internal/conversation"
+	"github.com/crossoverJie/botler-agent/internal/history"
+	"github.com/crossoverJie/botler-agent/internal/identity"
 	"github.com/crossoverJie/botler-agent/internal/logs"
 	"github.com/crossoverJie/botler-agent/internal/memory"
 	"github.com/crossoverJie/botler-agent/internal/monitor"
@@ -103,7 +105,7 @@ func minimalLog(taskID, source string, startedAt int64, status logs.TaskStatus, 
 
 // appendVisibleTurn appends the user-visible turn when the execute phase completed with a
 // recordable status.
-func appendVisibleTurn(sessionKey, message string, result *runner.Result, status logs.TaskStatus) {
+func appendVisibleTurn(sessionKey, message string, result *runner.Result, status logs.TaskStatus, id identity.Identity) {
 	if !config.C().ConversationContextOn {
 		return
 	}
@@ -125,12 +127,18 @@ func appendVisibleTurn(sessionKey, message string, result *runner.Result, status
 	if assistant == "" {
 		return
 	}
+	access := "private"
+	if id.IsGroup {
+		access = "group"
+	}
 	err := conversation.AppendTurnAtEpoch(sessionKey, conversation.Turn{
-		TS:        result.Log.StartedAt,
-		Project:   result.Log.Project,
-		Projects:  result.Log.Projects,
-		User:      message,
-		Assistant: assistant,
+		TS:            result.Log.StartedAt,
+		Project:       result.Log.Project,
+		Projects:      result.Log.Projects,
+		User:          message,
+		Assistant:     assistant,
+		HistoryRef:    history.SessionRef(sessionKey),
+		HistoryAccess: access,
 	}, config.C().ConversationContextTurns, result.ConversationEpoch)
 	if err != nil {
 		if !errors.Is(err, conversation.ErrEpochChanged) {
@@ -209,7 +217,7 @@ func Dispatch(ctx context.Context, message string, opts Options) (dispatchResult
 		)
 	}()
 	defer func() {
-		appendVisibleTurn(sessionKey, message, result, finalStatus)
+		appendVisibleTurn(sessionKey, message, result, finalStatus, opts.Identity)
 		monitor.MarkFinished()
 		monitor.RecordStatus(string(finalStatus))
 		monitor.SetLastDispatchDuration(time.Now().UnixMilli() - dispatchStartedAt)

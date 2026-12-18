@@ -909,13 +909,13 @@ func TestDeletionIntentWaitsForAllConsumers(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	if err := completeDeletionIntent(path, intent, "conversation_summary", now); err != nil {
+	if err := completeDeletionIntent(path, "conversation_summary", now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("intent disappeared before all consumers confirmed: %v", err)
 	}
-	if err := completeDeletionIntent(path, intent, "history_search", now); err != nil {
+	if err := completeDeletionIntent(path, "history_search", now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {

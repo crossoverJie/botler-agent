@@ -157,6 +157,14 @@ type Config struct {
 	MemoryReflectionNotify          bool
 	MemoryReflectionResultTTL       time.Duration
 	MemoryReflectionResultCacheSize int
+
+	HistorySearchEnabled    bool
+	HistoryAutoRecall       bool
+	HistoryIndexInterval    time.Duration
+	HistoryMaxDBBytes       int64
+	HistoryBoundedLikeLimit int
+	HistoryRecallMaxResults int
+	TaskLogRetention        time.Duration
 }
 
 var (
@@ -315,6 +323,13 @@ func Load() *Config {
 		MemoryReflectionNotify:          os.Getenv("MEMORY_REFLECTION_NOTIFY") == "1",
 		MemoryReflectionResultTTL:       envDurationOr("MEMORY_REFLECTION_RESULT_TTL", 10*time.Minute),
 		MemoryReflectionResultCacheSize: envPositiveInt("MEMORY_REFLECTION_RESULT_CACHE_SIZE", 128),
+		HistorySearchEnabled:            os.Getenv("HISTORY_SEARCH_ENABLED") == "1",
+		HistoryAutoRecall:               os.Getenv("HISTORY_AUTO_RECALL") == "1",
+		HistoryIndexInterval:            envDurationOr("HISTORY_INDEX_INTERVAL", 5*time.Minute),
+		HistoryMaxDBBytes:               envPositiveInt64("HISTORY_MAX_DB_BYTES", 512<<20),
+		HistoryBoundedLikeLimit:         envPositiveInt("HISTORY_BOUNDED_LIKE_LIMIT", 10_000),
+		HistoryRecallMaxResults:         envPositiveInt("HISTORY_RECALL_MAX_RESULTS", 3),
+		TaskLogRetention:                envDurationOr("TASK_LOG_RETENTION", 0),
 	}
 	if c.ConversationSummaryKeepTurns >= c.ConversationSummaryTriggerTurns {
 		clamped := c.ConversationSummaryTriggerTurns - 1

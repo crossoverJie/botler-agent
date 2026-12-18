@@ -37,6 +37,8 @@ type Turn struct {
 	Epoch         uint64   `json:"epoch,omitempty"`
 	UserOriginal  int      `json:"user_original_chars,omitempty"`
 	ReplyOriginal int      `json:"assistant_original_chars,omitempty"`
+	HistoryRef    string   `json:"history_ref,omitempty"`
+	HistoryAccess string   `json:"history_access,omitempty"`
 }
 
 var sessionKeyRe = regexp.MustCompile(`^[a-zA-Z0-9_:-]+$`)
@@ -95,6 +97,7 @@ func normalizeTurn(t Turn) (Turn, bool) {
 		TS: t.TS, Project: t.Project, Projects: projects, User: user, Assistant: assistant,
 		ID: t.ID, Seq: t.Seq, Epoch: t.Epoch,
 		UserOriginal: userOriginal, ReplyOriginal: assistantOriginal,
+		HistoryRef: t.HistoryRef, HistoryAccess: t.HistoryAccess,
 	}, true
 }
 

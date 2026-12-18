@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/crossoverJie/botler-agent/internal/config"
+	"github.com/crossoverJie/botler-agent/internal/deletion"
 	"github.com/crossoverJie/botler-agent/internal/filelock"
 )
 
@@ -55,11 +56,7 @@ type Summary struct {
 }
 
 // SeqRange is an inclusive sequence interval removed from the injectable archive.
-type SeqRange struct {
-	Epoch uint64 `json:"epoch"`
-	First uint64 `json:"first"`
-	Last  uint64 `json:"last"`
-}
+type SeqRange = deletion.SeqRange
 
 type archiveState struct {
 	SchemaVersion  int        `json:"schema_version"`

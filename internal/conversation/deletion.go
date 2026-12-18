@@ -1,92 +1,37 @@
 package conversation
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"time"
 
 	"github.com/crossoverJie/botler-agent/internal/config"
+	"github.com/crossoverJie/botler-agent/internal/deletion"
 	"github.com/crossoverJie/botler-agent/internal/filelock"
 )
 
 // DeletionIntent is the body-free, durable record that a set of archive records is being removed.
-type DeletionIntent struct {
-	OperationID string             `json:"operation_id"`
-	SourceType  string             `json:"source_type"`
-	RecordIDs   []string           `json:"record_ids"`
-	SessionRef  string             `json:"session_ref"`
-	SeqRanges   []SeqRange         `json:"seq_ranges"`
-	BatchID     string             `json:"batch_id"`
-	CreatedAt   int64              `json:"created_at"`
-	Consumers   []DeletionConsumer `json:"consumers"`
-}
+type DeletionIntent = deletion.Intent
 
 // DeletionConsumer is one storage layer that must confirm a deletion.
-type DeletionConsumer struct {
-	Name        string `json:"name"`
-	Done        bool   `json:"done"`
-	ConfirmedAt int64  `json:"confirmed_at,omitempty"`
-}
+type DeletionConsumer = deletion.Consumer
 
 func deletionDir(cfg *config.Config) string {
-	base := cfg.MemoryDir
-	if base == "" {
-		base = filepath.Join(config.UserConfigDir(), "memory")
-	}
-	return filepath.Join(base, "history-deletions")
+	return deletion.Dir(cfg)
 }
 
 func newOperationID() string {
-	var b [8]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return fmt.Sprintf("del_%d", time.Now().UnixNano())
-	}
-	return "del_" + hex.EncodeToString(b[:])
+	return deletion.NewOperationID()
 }
 
 func saveDeletionIntent(intent *DeletionIntent) (string, error) {
-	dir := deletionDir(config.C())
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
-	}
-	if intent.OperationID == "" {
-		intent.OperationID = newOperationID()
-	}
-	body, err := json.MarshalIndent(intent, "", "  ")
-	if err != nil {
-		return "", err
-	}
-	path := filepath.Join(dir, intent.OperationID+".json")
-	return path, writeFileAtomic(path, append(body, '\n'), 0o600)
+	return deletion.Save(config.C(), intent)
 }
 
-func completeDeletionIntent(path string, intent *DeletionIntent, consumer string, now time.Time) error {
-	for i := range intent.Consumers {
-		if intent.Consumers[i].Name == consumer {
-			intent.Consumers[i].Done = true
-			intent.Consumers[i].ConfirmedAt = now.UnixMilli()
-		}
-	}
-	allDone := len(intent.Consumers) > 0
-	for _, c := range intent.Consumers {
-		if !c.Done {
-			allDone = false
-			break
-		}
-	}
-	if allDone {
-		return os.Remove(path)
-	}
-	body, err := json.MarshalIndent(intent, "", "  ")
-	if err != nil {
-		return err
-	}
-	return writeFileAtomic(path, append(body, '\n'), 0o600)
+func completeDeletionIntent(path, consumer string, now time.Time) error {
+	return deletion.Complete(config.C(), path, consumer, now)
 }
 
 func intentForRecords(sessionRef, batchID string, records []Turn) *DeletionIntent {
@@ -96,7 +41,11 @@ func intentForRecords(sessionRef, batchID string, records []Turn) *DeletionInten
 		SessionRef:  sessionRef,
 		BatchID:     batchID,
 		CreatedAt:   time.Now().UnixMilli(),
-		Consumers:   []DeletionConsumer{{Name: "conversation_summary"}},
+		Consumers:   []DeletionConsumer{{Name: deletion.ConsumerConversationSummary}},
+	}
+	cfg := config.C()
+	if cfg.HistorySearchEnabled || deletion.DBExists(cfg) {
+		intent.Consumers = append(intent.Consumers, DeletionConsumer{Name: deletion.ConsumerHistorySearch})
 	}
 	for _, r := range records {
 		intent.RecordIDs = append(intent.RecordIDs, r.ID)
@@ -219,7 +168,7 @@ func recoverDeletionIntents(root string, now time.Time) {
 		}
 		sessionDir := filepath.Join(root, intent.SessionRef)
 		if _, statErr := os.Stat(sessionDir); os.IsNotExist(statErr) {
-			_ = completeDeletionIntent(path, &intent, "conversation_summary", now)
+			_ = completeDeletionIntent(path, "conversation_summary", now)
 			continue
 		}
 		release, err := filelock.Lock(dataLockPath(sessionDir), archiveLockTimeout)
@@ -263,7 +212,7 @@ func recoverDeletionIntents(root string, now time.Time) {
 						}
 					}
 					_ = saveArchiveState(sessionDir, state)
-					_ = completeDeletionIntent(path, &intent, "conversation_summary", now)
+					_ = completeDeletionIntent(path, "conversation_summary", now)
 				} else {
 					ids := make(map[string]bool, len(intent.RecordIDs))
 					for _, id := range intent.RecordIDs {
@@ -293,16 +242,16 @@ func recoverDeletionIntents(root string, now time.Time) {
 							}
 						}
 						if err := saveArchiveState(sessionDir, state); err == nil {
-							_ = completeDeletionIntent(path, &intent, "conversation_summary", now)
+							_ = completeDeletionIntent(path, "conversation_summary", now)
 						}
 					}
 				}
 			}
 		} else if os.IsNotExist(stateErr) {
-			_ = completeDeletionIntent(path, &intent, "conversation_summary", now)
+			_ = completeDeletionIntent(path, "conversation_summary", now)
 		} else if stateErr == nil && !ok {
 			if _, statErr := os.Stat(sessionDir); os.IsNotExist(statErr) {
-				_ = completeDeletionIntent(path, &intent, "conversation_summary", now)
+				_ = completeDeletionIntent(path, "conversation_summary", now)
 			}
 		}
 		release()

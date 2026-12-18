@@ -194,9 +194,9 @@ func TestProjectLessonsBlockAndTraversal(t *testing.T) {
 }
 
 func TestStripInjectedBlocks(t *testing.T) {
-	in := "答案正文\n<memory-context>\n秘密\n</memory-context>\n<project-lessons>x</project-lessons>\n结束"
+	in := "答案正文\n<memory-context>\n秘密\n</memory-context>\n<project-lessons>x</project-lessons>\n<history-context>\n旧历史\n</history-context>\n结束"
 	got := StripInjectedBlocks(in)
-	if got != "答案正文\n\n\n结束" && !strings.Contains(got, "答案正文") || strings.Contains(got, "秘密") || strings.Contains(got, "project-lessons") {
+	if got != "答案正文\n\n\n\n\n结束" && !strings.Contains(got, "答案正文") || strings.Contains(got, "秘密") || strings.Contains(got, "project-lessons") || strings.Contains(got, "旧历史") {
 		t.Fatalf("strip result = %q", got)
 	}
 	if got := StripInjectedBlocks("a <memory-context>echo"); strings.Contains(got, "echo") {
