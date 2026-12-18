@@ -1,6 +1,6 @@
 # 第二阶段前半：持久化提案与项目经验审批
 
-状态：已实现（`feature/memory-phase-2a-approval-queue`）。
+状态：已实现并通过 PR #23 合并到 `main`。
 
 前置：PR #22 的身份隔离、M2-lite 存储、命令层和任务级暂存已经合并。
 
