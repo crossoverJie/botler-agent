@@ -125,6 +125,9 @@ type Config struct {
 	MemoryGroupWrite          bool
 	MemoryPrincipalAliases    map[string]string
 	MemoryStrictLog           bool
+	MemoryProposalMaxPending  int
+	MemoryProposalTTL         time.Duration
+	MemoryProposalRetention   time.Duration
 }
 
 var (
@@ -251,6 +254,9 @@ func Load() *Config {
 		MemoryGroupWrite:          os.Getenv("MEMORY_GROUP_WRITE") == "1",
 		MemoryPrincipalAliases:    parsePrincipalAliases(os.Getenv("MEMORY_PRINCIPAL_ALIASES")),
 		MemoryStrictLog:           os.Getenv("MEMORY_STRICT_LOG") == "1",
+		MemoryProposalMaxPending:  envPositiveInt("MEMORY_PROPOSAL_MAX_PENDING", 100),
+		MemoryProposalTTL:         envDurationOr("MEMORY_PROPOSAL_TTL", 336*time.Hour),
+		MemoryProposalRetention:   envDurationOr("MEMORY_PROPOSAL_RETENTION", 720*time.Hour),
 	}
 	c.CustomProviders = buildCustomProviders(c.Provider)
 	return c
@@ -294,6 +300,19 @@ func envPositiveInt(key string, def int) int {
 		return def
 	}
 	return n
+}
+
+// envDurationOr returns def when key is unset, unparsable, or non-positive.
+func envDurationOr(key string, def time.Duration) time.Duration {
+	raw, ok := os.LookupEnv(key)
+	if !ok || strings.TrimSpace(raw) == "" {
+		return def
+	}
+	d, err := time.ParseDuration(strings.TrimSpace(raw))
+	if err != nil || d <= 0 {
+		return def
+	}
+	return d
 }
 
 func parseRetryNotify(v string) RetryNotifyMode {

@@ -1,6 +1,6 @@
 # Botler 永久记忆方案（评估与路线）
 
-状态：第 0 步（身份与会话隔离）与第一阶段（M2-lite 显式记忆 CRUD、预算、暂存/提交、`/memory` 命令、注入与日志边界）已通过 PR #22 合并到 `main`；第二阶段（M1 摘要）、第三阶段（后台反思/审批）、M3 历史检索与 M4 向量检索尚未实现。
+状态：第 0 步（身份与会话隔离）与第一阶段（M2-lite 显式记忆 CRUD、预算、暂存/提交、`/memory` 命令、注入与日志边界）已通过 PR #22 合并到 `main`；第二阶段前半（持久化提案队列与项目经验审批）已实现；第二阶段后半（M1 摘要）、第三阶段（后台反思）、M3 历史检索与 M4 向量检索尚未实现。
 来源：从 [`go-rewrite-adk-go.md`](./go-rewrite-adk-go.md) §11 抽取为独立文档；当前 `main` 为 Go 实现（Go 1.27 + adk-go v2.7.1 + 自研工具循环），记忆功能已按 §3.1 分阶段落地（第 0 步与第一阶段已实现，其余阶段状态见 §3.1 实现状态表）。§4 的落地取舍参考了 hermes-agent 源码（文件对照见 §4.7）。§3 已纳入两轮代码核对：身份/会话隔离、两阶段路由、日志脱敏边界、注入点分层、写入一致性、删除/墓碑、并发与跨进程锁、预算口径。
 范围：长期记忆（跨轮次、跨重启、跨项目）的方案评估与分期路线；不影响现有"每任务新建一次性 Agent"的对等实现。
 
@@ -48,11 +48,11 @@
 | 第一阶段：M2-lite 显式记忆 CRUD | ✅ 已实现 | `personal/project/global` 命名空间与归属/权限校验；单 `memory` 工具批量 `add/patch/remove/list/read`（稳定 `id+version`、归一化 `oldText`、批量原子校验）；字符预算与超限策略；墓碑；注入模式扫描；原子写/备份/损坏保护/全局 `flock`；任务级暂存与按 `ExecutionOK`+校验提交；`self-heal` 禁用记忆工具；启动清理崩溃遗留 pending；内存错误使用类型化错误（`ErrorSummary`），`forget --match` 部分失败时报告已删除条目/namespace 数 |
 | 第一阶段：`/memory` 命令与 CLI | ✅ 已实现 | `/memory add / list / read / delete / forget --yes / --match / clear` 前置确定性拦截；`botler memory ...` 复用同一命令层 |
 | 第一阶段：注入、路由与输出清理 | ✅ 已实现 | 确定性记忆意图分类；纯记忆请求在单项目短路前走 `__memory__`；混合任务暴露可写记忆工具；普通任务只读；带图不吞；执行阶段注入 `<memory-context>` / `<project-lessons>`，路由阶段注入小型 global 摘要；护栏说明；回复剥离复述围栏；tool-cap 不泄露记忆内容 |
-| 第一阶段：项目经验文件注入 | ✅ 已实现 | 读取 `memory/projects/<project>.md`，在选中项目时以 `<project-lessons>` 注入，受 `PROJECT_LESSONS_MAX_CHARS` 预算限制；文件自动维护/审批写入见第二阶段（未实现） |
+| 第一阶段：项目经验文件注入 | ✅ 已实现 | 读取 `memory/projects/<project>.md`，在选中项目时以 `<project-lessons>` 注入，受 `PROJECT_LESSONS_MAX_CHARS` 预算限制；文件自动维护/审批写入已在第二阶段前半实现 |
 | 第一阶段：日志边界与 Git 反馈 | ✅ 已实现 | TaskLog 脱敏注入块与 `memory` 工具载荷；`/memory` 命令最小日志；`MEMORY_STRICT_LOG=1` 最小日志与渠道正文抑制；`ExecutionOK`/`StopReason` 审计字段；`CommitIfChangedResults` Git 失败追加回复警告 |
-| 第一阶段：`/memory pending / approve / reject` | ⚠️ 占位 | 命令可调用但当前无待审批队列；持久化队列与审批实现见[第二阶段前半计划](./memory-phase-2a-approval-queue.md)，后台反思在它之后使用同一入口 |
+| 第一阶段：`/memory pending / show / approve / reject` | ✅ 已实现 | 持久化提案队列（`memory/proposals/<pending\|ended>/`）、`pending/show/approve/reject` 命令与 CLI、权限与版本复检、`applying` 崩溃恢复、标签/墓碑应用 ID、待审上限/有效期/保留期配置；见[第二阶段前半计划](./memory-phase-2a-approval-queue.md) |
 | 第 0 步：旧 `im.json` 手工导入 | ⬜ 未实现 | 旧共享文件仅隔离为 `legacy-im.json` 只读保留，不自动归属、不注入；尚无用户确认后的导入命令或界面 |
-| 第二阶段：项目经验文件自动维护与审批 | ⬜ 未实现 | 当前仅支持手工放置项目经验文件；候选、版本检查、原子替换和审批协议见[第二阶段前半计划](./memory-phase-2a-approval-queue.md) |
+| 第二阶段：项目经验文件自动维护与审批 | ✅ 已实现（本机提交入口） | `botler memory propose-lesson <project>` 从 stdin 读取候选 Markdown；规范化、预算、围栏扫描、symlink 校验、版本记录与 `.bak` 备份；批准后整文件原子替换并在下一次路由注入；不注册为 `/memory` 子命令或 Agent 工具 |
 | 第二阶段：M1 对话追加与滚动摘要 | ⬜ 未实现 | 目前仍为最近 N 轮覆盖式窗口；归档、epoch、单飞与失败回退见[第二阶段后半计划](./memory-phase-2b-rolling-summary.md) |
 | 记忆展示客户端 | ⬜ 不在本计划内 | WebUI 不增加记忆页面；后续客户端统一转向 mygo 桌面端，桌面端入口和授权协议另行设计，不由记忆后端实现预设 |
 | 第三阶段：后台反思 / 自动提取 / 审批 | ⬜ 未实现 | 交付后信号、无工具候选调用、框架校验和默认 `pending` 规则见[第三阶段计划](./memory-phase-3-reflection.md) |

@@ -237,4 +237,7 @@
 | `MEMORY_GROUP_WRITE` | `=1` 允许群聊中显式写入个人（tier 1 群聊）记忆（默认只读） |
 | `MEMORY_PRINCIPAL_ALIASES` | 跨渠道 owner 别名，逗号分隔 `channel:principal=owner` |
 | `MEMORY_STRICT_LOG` | `=1` 时记忆意图任务只记最小日志，并在渠道日志中抑制消息正文 |
+| `MEMORY_PROPOSAL_MAX_PENDING` | 每个可管理范围保留的最大待审提案数（默认 `100`） |
+| `MEMORY_PROPOSAL_TTL` | 待审提案有效期，超过后转为 `expired`（默认 `336h`） |
+| `MEMORY_PROPOSAL_RETENTION` | 已结束提案记录的保留期（默认 `720h`） |
 | `MEMORY_DIR` | 记忆存储目录（默认 `~/.botler-agent/memory/`，不在 `DATA_ROOT` 内） |

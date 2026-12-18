@@ -1,8 +1,10 @@
 package memory
 
 import (
+	"errors"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // CommandPrefix is the deterministic slash command prefix intercepted before routing/LLM.
@@ -28,6 +30,8 @@ type CommandResult struct {
 	Subcommand string
 	OpCount    int
 	IDs        []string
+	Kinds      []string
+	State      string
 }
 
 const commandUsage = `用法：
@@ -37,7 +41,12 @@ const commandUsage = `用法：
 /memory delete <id>
 /memory forget <id|--match 文本> --yes
 /memory clear [scope] [project]
-/memory pending|approve|reject`
+/memory pending [cursor]
+/memory show <proposal-id>
+/memory approve <proposal-id>
+/memory reject <proposal-id> [--reason <text>]
+
+CLI: botler memory propose-lesson <project> [--reason <text>] < candidate.md`
 
 // ExecuteCommand parses and executes a /memory command. Command writes are explicit and are
 // applied directly (no LLM involvement).
@@ -220,12 +229,156 @@ func ExecuteCommand(acc Access, message string) CommandResult {
 		}
 		return CommandResult{Reply: "已清空 " + strconv.Itoa(n) + " 条记忆（scope: " + string(scope) + "，均已写入墓碑）。", Success: true, Subcommand: sub, OpCount: n}
 
-	case "pending", "approve", "reject":
-		return CommandResult{Reply: "当前没有待审批的记忆提案（后台反思为第三阶段功能）。", Success: true, Subcommand: sub}
+	case "pending":
+		cursor := ""
+		if len(args) > 0 {
+			cursor = args[0]
+		}
+		page, err := ListPendingProposals(acc, cursor, 20)
+		if err != nil {
+			return CommandResult{Reply: "提案列表读取失败：" + err.Error(), Success: false, Subcommand: sub}
+		}
+		var b strings.Builder
+		b.WriteString("待审批提案（最早优先）：")
+		if len(page.Items) == 0 {
+			b.WriteString("\n（暂无待审批提案）")
+		}
+		ids := make([]string, 0, len(page.Items))
+		kinds := map[string]bool{}
+		for _, it := range page.Items {
+			ids = append(ids, it.ID)
+			if it.Corrupt {
+				b.WriteString("\n[" + it.ID + "] （提案文件元数据损坏）")
+				kinds["corrupt"] = true
+				continue
+			}
+			kinds[string(it.Kind)] = true
+			line := "\n[" + it.ID + "] " + string(it.Kind)
+			if it.Project != "" {
+				line += " / " + it.Project
+			}
+			line += " · " + time.UnixMilli(it.CreatedAt).Format("2006-01-02 15:04") + " · " + string(it.State)
+			if strings.TrimSpace(it.Reason) != "" {
+				line += " · " + truncateRunes(it.Reason, 60)
+			}
+			b.WriteString(line)
+		}
+		if page.NextCursor != "" {
+			b.WriteString("\n下一页游标：" + page.NextCursor)
+		}
+		kindList := make([]string, 0, len(kinds))
+		for k := range kinds {
+			kindList = append(kindList, k)
+		}
+		return CommandResult{Reply: b.String(), Success: true, Subcommand: sub, OpCount: len(ids), Kinds: kindList, State: "listed"}
+
+	case "show":
+		if len(args) != 1 {
+			return CommandResult{Reply: "用法：/memory show <proposal-id>", Success: false, Subcommand: sub}
+		}
+		p, err := ShowProposal(acc, args[0])
+		if err != nil {
+			return CommandResult{Reply: proposalErrReply(err), Success: false, Subcommand: sub}
+		}
+		return CommandResult{Reply: formatProposalDetail(p), Success: true, Subcommand: sub, OpCount: 1, Kinds: []string{string(p.Kind)}, State: string(p.State)}
+
+	case "approve":
+		if len(args) != 1 {
+			return CommandResult{Reply: "用法：/memory approve <proposal-id>", Success: false, Subcommand: sub}
+		}
+		res, err := ApproveProposal(acc, args[0])
+		if err != nil {
+			return CommandResult{Reply: proposalErrReply(err), Success: false, Subcommand: sub}
+		}
+		if res.Applied {
+			return CommandResult{Reply: "已应用提案 " + res.Proposal.ID + "。", Success: true, Subcommand: sub, OpCount: 1, Kinds: []string{string(res.Proposal.Kind)}, State: string(res.Proposal.State)}
+		}
+		if res.Stale {
+			return CommandResult{Reply: "提案 " + res.Proposal.ID + " 已标记为 stale：" + res.Message, Success: false, Subcommand: sub, OpCount: 1, Kinds: []string{string(res.Proposal.Kind)}, State: string(res.Proposal.State)}
+		}
+		return CommandResult{Reply: res.Message, Success: true, Subcommand: sub, OpCount: 1, Kinds: []string{string(res.Proposal.Kind)}, State: string(res.Proposal.State)}
+
+	case "reject":
+		if len(args) < 1 || strings.HasPrefix(args[0], "-") {
+			return CommandResult{Reply: "用法：/memory reject <proposal-id> [--reason <text>]", Success: false, Subcommand: sub}
+		}
+		id := args[0]
+		reason := ""
+		rest := args[1:]
+		for i := 0; i < len(rest); i++ {
+			a := rest[i]
+			switch {
+			case a == "--reason":
+				reason = strings.Join(rest[i+1:], " ")
+				i = len(rest)
+			case strings.HasPrefix(a, "--reason="):
+				reason = strings.TrimPrefix(a, "--reason=")
+			default:
+				return CommandResult{Reply: "用法：/memory reject <proposal-id> [--reason <text>]", Success: false, Subcommand: sub}
+			}
+		}
+		p, err := RejectProposal(acc, id, reason)
+		if err != nil {
+			return CommandResult{Reply: proposalErrReply(err), Success: false, Subcommand: sub}
+		}
+		return CommandResult{Reply: "已拒绝提案 " + p.ID + "。", Success: true, Subcommand: sub, OpCount: 1, Kinds: []string{string(p.Kind)}, State: string(p.State)}
 
 	default:
 		return CommandResult{Reply: "未知子命令 " + sub + "\n" + commandUsage, Success: false, Subcommand: sub}
 	}
+}
+
+func proposalErrReply(err error) string {
+	var notFound *ProposalNotFoundError
+	if errors.As(err, &notFound) {
+		return "找不到该提案"
+	}
+	return err.Error()
+}
+
+func formatProposalDetail(p *Proposal) string {
+	var b strings.Builder
+	b.WriteString("提案 " + p.ID)
+	b.WriteString("\n类型：" + string(p.Kind) + "（来源：" + string(p.Source) + "）")
+	b.WriteString("\n状态：" + string(p.State))
+	if proj := p.Target.ProjectName(); proj != "" {
+		b.WriteString("\n项目：" + proj)
+	}
+	b.WriteString("\n创建：" + time.UnixMilli(p.CreatedAt).Format(time.RFC3339))
+	b.WriteString("\n过期：" + time.UnixMilli(p.ExpiresAt).Format(time.RFC3339))
+	if p.State == ProposalPending || p.State == ProposalApplying {
+		b.WriteString("（超过后需重新提交）")
+	}
+	if strings.TrimSpace(p.Reason) != "" {
+		b.WriteString("\n理由：" + p.Reason)
+	}
+	b.WriteString("\n")
+	switch p.Kind {
+	case ProposalKindMemoryChange:
+		if p.Payload.Operation != nil {
+			op := p.Payload.Operation
+			b.WriteString("\n记忆操作：" + op.Action)
+			if op.ID != "" {
+				b.WriteString("（条目 " + op.ID)
+				if op.Version != nil {
+					b.WriteString("，预期版本 " + strconv.Itoa(*op.Version))
+				}
+				b.WriteString("）")
+			}
+			if strings.TrimSpace(op.Content) != "" {
+				b.WriteString("\n候选内容：\n" + op.Content)
+			}
+		}
+	case ProposalKindProjectLesson:
+		b.WriteString("\n候选文档（" + strconv.Itoa(p.Payload.ContentChars) + " 字符）：\n" + p.Payload.Content)
+	}
+	if p.Decision != nil {
+		b.WriteString("\n决定：" + p.Decision.Actor + " @ " + time.UnixMilli(p.Decision.At).Format(time.RFC3339))
+		if p.Decision.Reason != "" {
+			b.WriteString("（" + p.Decision.Reason + "）")
+		}
+	}
+	return b.String()
 }
 
 func parseListArgs(args []string) (Scope, *string, string, error) {

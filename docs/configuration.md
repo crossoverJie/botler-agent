@@ -237,4 +237,7 @@ See [`.env.example`](../.env.example) for a copy-ready template.
 | `MEMORY_GROUP_WRITE` | `=1` allows explicit personal (tier 1 group) memory writes in group chats (default read-only) |
 | `MEMORY_PRINCIPAL_ALIASES` | Cross-channel owner aliases, comma-separated `channel:principal=owner` |
 | `MEMORY_STRICT_LOG` | `=1` keeps memory-intent task logs minimal and suppresses memory-intent message bodies in channel logs |
+| `MEMORY_PROPOSAL_MAX_PENDING` | Max pending memory proposals per manageable scope (default `100`) |
+| `MEMORY_PROPOSAL_TTL` | Pending proposal validity before it turns `expired` (default `336h`) |
+| `MEMORY_PROPOSAL_RETENTION` | Retention for ended proposal records (default `720h`) |
 | `MEMORY_DIR` | Memory store directory (default `~/.botler-agent/memory/`; never under `DATA_ROOT`) |

@@ -72,6 +72,12 @@ func commandLogMetadata(res memory.CommandResult) json.RawMessage {
 		"opCount":    res.OpCount,
 		"ids":        res.IDs,
 	}
+	if len(res.Kinds) > 0 {
+		meta["kinds"] = res.Kinds
+	}
+	if res.State != "" {
+		meta["state"] = res.State
+	}
 	body, err := json.Marshal(meta)
 	if err != nil {
 		return json.RawMessage(`{}`)
