@@ -113,6 +113,18 @@ type Config struct {
 	ConversationTurnMaxChars int
 	ConversationContextMax   int
 	ConversationDir          string
+
+	MemoryDir                 string
+	MemoryInjectMaxChars      int
+	MemoryPersonalMaxChars    int
+	MemoryProjectMaxChars     int
+	MemoryGlobalMaxChars      int
+	MemoryRouteGlobalMaxChars int
+	MemoryRecallMaxChars      int
+	ProjectLessonsMaxChars    int
+	MemoryGroupWrite          bool
+	MemoryPrincipalAliases    map[string]string
+	MemoryStrictLog           bool
 }
 
 var (
@@ -227,6 +239,18 @@ func Load() *Config {
 		ConversationTurnMaxChars: parseConversationTurnMaxChars(),
 		ConversationContextMax:   parseConversationContextMaxChars(),
 		ConversationDir:          filepath.Join(UserConfigDir(), "conversations"),
+
+		MemoryDir:                 envOr("MEMORY_DIR", filepath.Join(UserConfigDir(), "memory")),
+		MemoryInjectMaxChars:      envPositiveInt("MEMORY_INJECT_MAX_CHARS", 1500),
+		MemoryPersonalMaxChars:    envPositiveInt("MEMORY_PERSONAL_MAX_CHARS", 400),
+		MemoryProjectMaxChars:     envPositiveInt("MEMORY_PROJECT_MAX_CHARS", 400),
+		MemoryGlobalMaxChars:      envPositiveInt("MEMORY_GLOBAL_MAX_CHARS", 200),
+		MemoryRouteGlobalMaxChars: envPositiveInt("MEMORY_ROUTE_GLOBAL_MAX_CHARS", 300),
+		MemoryRecallMaxChars:      envPositiveInt("MEMORY_RECALL_MAX_CHARS", 500),
+		ProjectLessonsMaxChars:    envPositiveInt("PROJECT_LESSONS_MAX_CHARS", 800),
+		MemoryGroupWrite:          os.Getenv("MEMORY_GROUP_WRITE") == "1",
+		MemoryPrincipalAliases:    parsePrincipalAliases(os.Getenv("MEMORY_PRINCIPAL_ALIASES")),
+		MemoryStrictLog:           os.Getenv("MEMORY_STRICT_LOG") == "1",
 	}
 	c.CustomProviders = buildCustomProviders(c.Provider)
 	return c
@@ -335,6 +359,29 @@ func parseConversationContextMaxChars() int {
 		return 12000
 	}
 	return int(math.Floor(f))
+}
+
+// parsePrincipalAliases parses MEMORY_PRINCIPAL_ALIASES ("channel:principal=owner,...").
+// Malformed entries are skipped.
+func parsePrincipalAliases(raw string) map[string]string {
+	out := map[string]string{}
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		eq := strings.Index(part, "=")
+		if eq <= 0 || eq == len(part)-1 {
+			continue
+		}
+		key := strings.TrimSpace(part[:eq])
+		val := strings.TrimSpace(part[eq+1:])
+		if key == "" || val == "" || !strings.Contains(key, ":") {
+			continue
+		}
+		out[key] = val
+	}
+	return out
 }
 
 // parseWeChatReminderHours: "0" disables reminders; 1-24 active (>24 clamps to 24);

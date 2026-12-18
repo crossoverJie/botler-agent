@@ -11,8 +11,10 @@ import (
 	"github.com/crossoverJie/botler-agent/internal/config"
 	"github.com/crossoverJie/botler-agent/internal/conversation"
 	"github.com/crossoverJie/botler-agent/internal/greeting"
+	"github.com/crossoverJie/botler-agent/internal/identity"
 	"github.com/crossoverJie/botler-agent/internal/images"
 	"github.com/crossoverJie/botler-agent/internal/logs"
+	"github.com/crossoverJie/botler-agent/internal/memory"
 	"github.com/crossoverJie/botler-agent/internal/monitor"
 	"github.com/crossoverJie/botler-agent/internal/paths"
 	"github.com/crossoverJie/botler-agent/internal/prompt"
@@ -31,6 +33,7 @@ type LogContext struct {
 	Recipient     *push.Recipient
 	InboundImages []agentrt.InboundImage
 	SessionKey    string
+	Identity      identity.Identity
 }
 
 // Result is the outcome of one task run.
@@ -40,6 +43,10 @@ type Result struct {
 	Mutated                bool
 	Log                    *logs.TaskLog
 	RecordConversationTurn bool
+	// ExecutionOK is the explicit execution outcome used by the dispatcher for memory commit
+	// decisions (final assistant reply present, stop reason not error/aborted, no tool-turn cap).
+	ExecutionOK bool
+	StopReason  string
 }
 
 var (
@@ -111,7 +118,7 @@ type routeOutcome struct {
 
 // routeProject decides which data subproject the message targets. A single project short-circuits;
 // otherwise one lightweight LLM call without tools decides.
-func routeProject(ctx context.Context, rt agentrt.Runtime, userMessage string, projects []string, includeScheduler bool, imagesContent []agentrt.InboundImage, recentTurns []conversation.Turn, allowReset bool) (routeOutcome, error) {
+func routeProject(ctx context.Context, rt agentrt.Runtime, userMessage string, projects []string, includeScheduler bool, includeMemory bool, memoryBlock string, imagesContent []agentrt.InboundImage, recentTurns []conversation.Turn, allowReset bool) (routeOutcome, error) {
 	if len(projects) == 1 {
 		return routeOutcome{projects: []string{projects[0]}, candidates: []string{projects[0]}}, nil
 	}
@@ -119,14 +126,19 @@ func routeProject(ctx context.Context, rt agentrt.Runtime, userMessage string, p
 	if includeScheduler {
 		candidates = append(append([]string{}, projects...), prompt.SchedulerVirtualProject)
 	}
+	if includeMemory {
+		candidates = append(candidates, prompt.MemoryVirtualProject)
+	}
 	historyBlock := ""
 	if len(recentTurns) > 0 {
 		historyBlock = conversation.FormatRecentTurns(recentTurns, conversation.FormatOptions{IncludeProject: true, MaxChars: config.C().ConversationContextMax})
 	}
 	routePrompt := prompt.BuildRoutePrompt(userMessage, prompt.RouteOptions{
 		IncludeScheduler:  includeScheduler,
+		IncludeMemory:     includeMemory,
 		HasImages:         len(imagesContent) > 0,
 		RecentTurns:       historyBlock,
+		MemoryBlock:       memoryBlock,
 		AllowResetContext: allowReset,
 	})
 	reply, err := rt.Complete(ctx, agentrt.Request{
@@ -227,6 +239,13 @@ func RunTask(ctx context.Context, userMessage string, lc *LogContext) (*Result, 
 	startedAt := time.Now().UnixMilli()
 	inbound := lctx.InboundImages
 	isIMSession := lctx.Phase == logs.PhaseExecute && lctx.Source != "scheduler" && lctx.Source != "cli" && lctx.SessionKey != ""
+	identity := lctx.Identity
+	hasInbound := len(inbound) > 0
+	memoryIntent := memory.ClassifyIntent(userMessage, hasInbound)
+	// Pure memory requests route to the virtual __memory__ project BEFORE the no-project check and
+	// the single-project short-circuit. Images are never swallowed by this shortcut.
+	pureMemory := memoryIntent == memory.IntentPure && lctx.Phase == logs.PhaseExecute &&
+		lctx.Source != "scheduler" && identity.IsComplete() && !hasInbound
 
 	var recentTurns []conversation.Turn
 	if conversation.ShouldLoadRecentTurns(conversation.RecentTurnLoadContext{
@@ -244,7 +263,7 @@ func RunTask(ctx context.Context, userMessage string, lc *LogContext) (*Result, 
 	}
 
 	projects := prompt.ListProjectDirs()
-	if len(projects) == 0 {
+	if len(projects) == 0 && !pureMemory {
 		replyText := "⚠️ No data subprojects under DATA_ROOT; please check your config."
 		return &Result{
 			Text: replyText,
@@ -257,7 +276,7 @@ func RunTask(ctx context.Context, userMessage string, lc *LogContext) (*Result, 
 	}
 
 	// Greeting short-circuit: no projectHint, not a scheduler run, no inbound image.
-	if lctx.ProjectHint == "" && lctx.Source != "scheduler" && len(inbound) == 0 && greeting.IsGreeting(userMessage) {
+	if !pureMemory && lctx.ProjectHint == "" && lctx.Source != "scheduler" && len(inbound) == 0 && greeting.IsGreeting(userMessage) {
 		replyText := greeting.Reply()
 		return &Result{
 			Text: replyText,
@@ -276,7 +295,10 @@ func RunTask(ctx context.Context, userMessage string, lc *LogContext) (*Result, 
 	var routingPrompt string
 	var candidates []string
 	resetContext := false
+	includeMemoryCandidate := lctx.Phase == logs.PhaseExecute && lctx.Source != "scheduler" && identity.IsComplete()
 	switch {
+	case pureMemory:
+		selected = []string{prompt.MemoryVirtualProject}
 	case lctx.ProjectHint != "" && contains(projects, lctx.ProjectHint):
 		selected = []string{lctx.ProjectHint}
 		candidates = append(append([]string{}, projects...), prompt.SchedulerVirtualProject)
@@ -288,7 +310,11 @@ func RunTask(ctx context.Context, userMessage string, lc *LogContext) (*Result, 
 		}
 		candidates = append(append([]string{}, projects...), prompt.SchedulerVirtualProject)
 	default:
-		routed, err := routeProject(ctx, rt, userMessage, projects, lctx.Source != "scheduler", inbound, recentTurns, isIMSession)
+		routeMemoryBlock := ""
+		if includeMemoryCandidate {
+			routeMemoryBlock = memory.BuildRouteMemoryBlock(memory.Access{Identity: identity}, config.C())
+		}
+		routed, err := routeProject(ctx, rt, userMessage, projects, lctx.Source != "scheduler", includeMemoryCandidate, routeMemoryBlock, inbound, recentTurns, isIMSession)
 		if err != nil {
 			return nil, err
 		}
@@ -331,12 +357,13 @@ func RunTask(ctx context.Context, userMessage string, lc *LogContext) (*Result, 
 		}, nil
 	}
 
+	isMemoryRoute := len(selected) == 1 && selected[0] == prompt.MemoryVirtualProject
 	// Inbound images must persist to a single data subproject.
 	// A non-nil empty slice matters: it disables the task-local subset entirely (a schedule-only
 	// route must not gain access to every project), while nil would mean "no subset".
 	realSelected := make([]string, 0, len(selected))
 	for _, n := range selected {
-		if n != prompt.SchedulerVirtualProject {
+		if n != prompt.SchedulerVirtualProject && n != prompt.MemoryVirtualProject {
 			realSelected = append(realSelected, n)
 		}
 	}
@@ -382,22 +409,56 @@ func RunTask(ctx context.Context, userMessage string, lc *LogContext) (*Result, 
 		baseSystemPrompt = baseSystemPrompt + "\n\n# 最近对话\n" + historyBlock +
 			"\n\n以上是最近若干轮用户可见对话。当前消息如果明显是新的独立任务，请忽略旧历史并按新任务处理；如果它是上一轮任务的确认、补充或纠正，请结合历史继续处理。无法确定时向用户确认。"
 	}
-	canControlConversation := isIMSession && !contains(selected, prompt.SchedulerVirtualProject)
+	canControlConversation := isIMSession && !contains(selected, prompt.SchedulerVirtualProject) && !isMemoryRoute
 	clearInstruction := ""
 	if canControlConversation {
 		clearInstruction = "\n\n# 会话上下文控制\n你可以使用 clear_conversation_context 工具。仅当用户明确要求清空 / 忽略 / 重置之前的上下文（例如「新任务」「忽略上文」「重置上下文」，或等价表达）时，在处理当前请求前调用该工具一次。调用后，如果用户还带有具体任务，继续完成该任务；如果没有具体任务，只需简短确认已清空。"
 	}
 	systemPrompt := baseSystemPrompt + clearInstruction
 
-	execTools := tools.DataTools()
-	if canControlConversation {
-		execTools = tools.FileTools()
+	// Memory tool is exposed only in execute-phase data/memory runs (never in self-heal or the
+	// __scheduler__ route). Writes are gated to explicit memory intent / __memory__.
+	memoryToolExposed := lctx.Phase == logs.PhaseExecute && identity.IsComplete() &&
+		!contains(selected, prompt.SchedulerVirtualProject)
+	memoryWrite := false
+	if memoryToolExposed {
+		memoryWrite = isMemoryRoute || memoryIntent != memory.IntentNone
+		cfg := config.C()
+		if !isMemoryRoute {
+			if lessons := memory.BuildProjectLessonsBlock(realSelected, cfg); lessons != "" {
+				systemPrompt += "\n\n" + lessons
+			}
+		}
+		memAccess := memory.Access{Identity: identity, SelectedProjects: realSelected, WriteAllowed: memoryWrite}
+		if isMemoryRoute {
+			memAccess.SelectedProjects = nil
+		}
+		if block := memory.BuildInjectionBlock(memAccess, cfg); block != "" {
+			systemPrompt += "\n\n" + block
+		}
+		systemPrompt += "\n\n" + prompt.MemoryInstructions()
+	}
+
+	var execTools []agentrt.Tool
+	if isMemoryRoute {
+		execTools = []agentrt.Tool{tools.MemoryTool(true)}
+	} else {
+		execTools = tools.DataTools()
+		if canControlConversation {
+			execTools = tools.FileTools()
+		}
+		if memoryToolExposed {
+			execTools = append(execTools, tools.MemoryTool(memoryWrite))
+		}
 	}
 
 	tools.SetTaskContext(&tools.TaskContext{
 		Recipient:              lctx.Recipient,
 		ConversationSessionKey: sessionKeyFor(canControlConversation, lctx.SessionKey),
 		Projects:               realSelected,
+		Identity:               identity,
+		TaskID:                 lctx.TaskID,
+		MemoryWrite:            memoryToolExposed && memoryWrite,
 	})
 	var run *agentrt.RunResult
 	monitor.MarkAgentStart()
@@ -419,6 +480,11 @@ func RunTask(ctx context.Context, userMessage string, lc *LogContext) (*Result, 
 	if len(messages) > 0 {
 		last = &messages[len(messages)-1]
 	}
+	executionOK := false
+	stopReason := ""
+	if last != nil {
+		stopReason = last.StopReason
+	}
 	switch {
 	case last != nil && last.Role == agentrt.RoleAssistant:
 		if last.StopReason == agentrt.StopError || last.StopReason == agentrt.StopAborted {
@@ -428,9 +494,13 @@ func RunTask(ctx context.Context, userMessage string, lc *LogContext) (*Result, 
 			}
 			text = "⚠️ Task did not complete successfully: " + detail
 		} else {
-			text, outImages = extractImages(last.Text(), realSelected)
+			executionOK = true
+			cleaned := memory.StripInjectedBlocks(last.Text())
+			text, outImages = extractImages(cleaned, realSelected)
 		}
 	case last != nil && last.Role == agentrt.RoleTool && run.ToolTurnCapHit:
+		executionOK = false
+		stopReason = "tool-cap"
 		toolName := last.ToolName
 		if toolName == "" {
 			toolName = "unknown tool"
@@ -440,6 +510,10 @@ func RunTask(ctx context.Context, userMessage string, lc *LogContext) (*Result, 
 			errSuffix = " (errored)"
 		}
 		resultText := strings.TrimSpace(last.Text())
+		if toolName == "memory" {
+			// Never echo memory list/read entries into the user reply (and conversation history).
+			resultText = "[memory tool output redacted]"
+		}
 		if resultText == "" {
 			resultText = "(no text result)"
 		}
@@ -449,6 +523,10 @@ func RunTask(ctx context.Context, userMessage string, lc *LogContext) (*Result, 
 			"To raise the limit, set MAX_TOOL_TURNS in .env (default 20)."
 	}
 
+	if run.ToolTurnCapHit {
+		executionOK = false
+		stopReason = "tool-cap"
+	}
 	mutated := len(savedPaths) > 0
 	for _, name := range run.ToolNames {
 		if name == "write" || name == "edit" {
@@ -480,6 +558,8 @@ func RunTask(ctx context.Context, userMessage string, lc *LogContext) (*Result, 
 		RoutingCandidates: candidates,
 		RoutingDecision:   logs.LegacyProject(selected),
 		RoutingPrompt:     routingPrompt,
+		ExecutionOK:       &executionOK,
+		StopReason:        stopReason,
 	}
 	log := logs.CollectTaskLog(in)
 	if outImages == nil {
@@ -491,6 +571,8 @@ func RunTask(ctx context.Context, userMessage string, lc *LogContext) (*Result, 
 		Mutated:                mutated,
 		Log:                    &log,
 		RecordConversationTurn: ShouldRecordConversationTurn(run.ToolNames, len(savedPaths)),
+		ExecutionOK:            executionOK,
+		StopReason:             stopReason,
 	}, nil
 }
 

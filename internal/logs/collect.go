@@ -74,6 +74,8 @@ type CollectInput struct {
 	RoutingPrompt     string
 	SystemPrompt      string
 	ModelCache        ModelCacheStats
+	ExecutionOK       *bool
+	StopReason        string
 }
 
 // CollectTaskLog renders a TaskLog from an execution's messages. It is a pure function (no I/O);
@@ -81,6 +83,7 @@ type CollectInput struct {
 func CollectTaskLog(in CollectInput) TaskLog {
 	tools := make([]ToolCallLog, 0, 4)
 	toolIndex := make(map[string]int, 4)
+	toolNames := make(map[string]string, 4)
 	conversation := make([]ConversationEntry, 0, len(in.Messages))
 	calls := make([]CallUsage, 0, 4)
 
@@ -137,7 +140,11 @@ func CollectTaskLog(in CollectInput) TaskLog {
 				if len(args) == 0 {
 					args = json.RawMessage("{}")
 				}
+				if call.Name == "memory" {
+					args = sanitizeMemoryArguments(args)
+				}
 				toolIndex[call.ID] = len(tools)
+				toolNames[call.ID] = call.Name
 				tools = append(tools, ToolCallLog{
 					ID:         call.ID,
 					Name:       call.Name,
@@ -151,19 +158,41 @@ func CollectTaskLog(in CollectInput) TaskLog {
 			chars := len([]rune(text))
 			isErr := m.IsError
 			truncated := truncate(text)
-			conversation = append(conversation, ConversationEntry{
-				Role:      "toolResult",
-				Timestamp: m.Timestamp,
-				Text:      &truncated,
-				Chars:     &chars,
-				ToolName:  m.ToolName,
-				IsError:   &isErr,
-			})
+			toolName := m.ToolName
+			if toolName == "" {
+				toolName = toolNames[m.ToolCallID]
+			}
+			isMemoryTool := toolName == "memory"
+			if isMemoryTool {
+				placeholder := memoryResultPlaceholder
+				conversation = append(conversation, ConversationEntry{
+					Role:      "toolResult",
+					Timestamp: m.Timestamp,
+					Text:      &placeholder,
+					ToolName:  toolName,
+					IsError:   &isErr,
+				})
+			} else {
+				conversation = append(conversation, ConversationEntry{
+					Role:      "toolResult",
+					Timestamp: m.Timestamp,
+					Text:      &truncated,
+					Chars:     &chars,
+					ToolName:  toolName,
+					IsError:   &isErr,
+				})
+			}
 			idx, ok := toolIndex[m.ToolCallID]
 			if !ok {
 				continue
 			}
 			t := &tools[idx]
+			if isMemoryTool {
+				t.ResultText = memoryResultPlaceholder
+				t.IsError = m.IsError
+				t.DurationMs = m.Timestamp - t.StartedAt
+				continue
+			}
 			t.ResultText = truncate(text)
 			t.ResultTruncated = len([]rune(text)) > TextMax
 			t.ResultChars = &chars
@@ -221,8 +250,10 @@ func CollectTaskLog(in CollectInput) TaskLog {
 		Conversation:      conversation,
 		Usage:             usage,
 		Calls:             calls,
-		SystemPrompt:      in.SystemPrompt,
+		SystemPrompt:      stripInjectedForLog(in.SystemPrompt),
 		ModelCache:        in.ModelCache,
+		ExecutionOK:       in.ExecutionOK,
+		StopReason:        in.StopReason,
 	}
 	if in.RoutingCandidates != nil || in.RoutingDecision != nil || in.RoutingPrompt != "" {
 		routingUsage := sumUsage([]*agentrt.Usage{in.RoutingUsage})
@@ -230,7 +261,7 @@ func CollectTaskLog(in CollectInput) TaskLog {
 			Candidates: in.RoutingCandidates,
 			Decision:   in.RoutingDecision,
 			Usage:      routingUsage,
-			Prompt:     in.RoutingPrompt,
+			Prompt:     stripInjectedForLog(in.RoutingPrompt),
 		}
 		if log.Routing.Candidates == nil {
 			log.Routing.Candidates = []string{}

@@ -21,8 +21,9 @@ import (
 
 	"github.com/crossoverJie/botler-agent/internal/channels/allowlist"
 	"github.com/crossoverJie/botler-agent/internal/config"
-	"github.com/crossoverJie/botler-agent/internal/conversation"
 	"github.com/crossoverJie/botler-agent/internal/dispatch"
+	"github.com/crossoverJie/botler-agent/internal/identity"
+	"github.com/crossoverJie/botler-agent/internal/memory"
 	"github.com/crossoverJie/botler-agent/internal/monitor"
 	"github.com/crossoverJie/botler-agent/internal/push"
 )
@@ -171,6 +172,7 @@ func (c *Channel) Loop(ctx context.Context) {
 func (c *Channel) handleUpdate(ctx context.Context, u update) {
 	msg := u.Message
 	chatID := ""
+	chatType := ""
 	text := ""
 	var messageID int64
 	fromID := ""
@@ -179,12 +181,13 @@ func (c *Channel) handleUpdate(ctx context.Context, u update) {
 		messageID = msg.MessageID
 		text = msg.Text
 		chatID = strconv.FormatInt(msg.Chat.ID, 10)
+		chatType = msg.Chat.Type
 		if msg.From != nil {
 			fromID = strconv.FormatInt(msg.From.ID, 10)
 			username = msg.From.Username
 		}
 	}
-	logf("[tg] update=%s chat=%s from=%s text=%s", updateType(u), chatID, firstNonEmpty(username, fromID), quoteShort(text, 60))
+	logf("[tg] update=%s chat=%s from=%s text=%s", updateType(u), chatID, firstNonEmpty(username, fromID), channelLogText(text))
 
 	if msg == nil || text == "" || msg.MessageID == 0 || chatID == "0" || chatID == "" {
 		logf("[tg] Ignored non-text / no-chat message")
@@ -194,17 +197,26 @@ func (c *Channel) handleUpdate(ctx context.Context, u update) {
 		logf("[tg] Ignoring sender outside allowlist: from=%s chat=%s", firstNonEmpty(fromID, username, "(unknown)"), chatID)
 		return
 	}
-	logf("[tg] Processing chat=%s msg=%d: %s", chatID, messageID, quoteShort(text, 60))
+	logf("[tg] Processing chat=%s msg=%d: %s", chatID, messageID, channelLogText(text))
 
 	// Remember this address so push delivery can fall back to Telegram.
 	push.RecordContact(push.SourceTelegram, chatID)
+
+	// Missing chat.type fails closed as a group (read-only memory, no tier 3).
+	id := identity.Identity{
+		Channel:        "telegram",
+		ConversationID: chatID,
+		PrincipalID:    fromID,
+		IsGroup:        chatType != "private",
+	}
 
 	// A panic in the dispatch chain must not kill the long-poll loop (same guard as the WeChat monitor).
 	reply := dispatchSafely(ctx, c.dispatchFn, text, dispatch.Options{
 		ID:         fmt.Sprintf("%s:%d", chatID, messageID),
 		Source:     "telegram",
 		Recipient:  &push.Recipient{Source: push.SourceTelegram, UserID: chatID},
-		SessionKey: conversation.IMSessionKey,
+		SessionKey: id.SessionKey(),
+		Identity:   id,
 	})
 	body := reply.Text
 	if body == "" {
@@ -236,7 +248,8 @@ type message struct {
 	MessageID int64  `json:"message_id"`
 	Text      string `json:"text"`
 	Chat      struct {
-		ID int64 `json:"id"`
+		ID   int64  `json:"id"`
+		Type string `json:"type"`
 	} `json:"chat"`
 	From *struct {
 		ID       int64  `json:"id"`
@@ -397,6 +410,15 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// channelLogText suppresses the message body for explicit memory-intent messages in strict log
+// mode (the channel log happens before dispatch, so it cannot be redacted later).
+func channelLogText(text string) string {
+	if config.C().MemoryStrictLog && memory.HasExplicitIntent(text) {
+		return fmt.Sprintf(`"<len=%d>"`, len([]rune(text)))
+	}
+	return quoteShort(text, 60)
 }
 
 // quoteShort JSON-quotes the first n runes of s (v1 logs `JSON.stringify(text.slice(0, 60))`).

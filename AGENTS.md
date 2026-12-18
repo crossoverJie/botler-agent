@@ -8,8 +8,8 @@ This file is for AI coding assistants (and any contributors) working in this rep
 
 Key design principles (understand before changing, do not break):
 
-1. **The framework only defines boundaries, it does not hardcode business logic**: the operable directories (first-level subdirs of `DATA_ROOT`), the toolset (read/write/edit/run + schedule, where run is limited to existing in-project scripts and schedule only writes the fixed externalized `schedules.json`, neither is an arbitrary shell; IM sessions additionally get an IM-only `clear_conversation_context` control), the post-write JSON-validity fallback, and automatic git commit. Business schemas and rules are self-described by each data subproject's root `AGENTS.md`, concatenated into the system prompt at runtime.
-2. **Each message = a brand-new `Agent` instance**, but IM channels inject the most recent user-visible conversation turns as prompt context. The agent still has no internal tool-call / thinking memory, so any "retry/fix" must be a **self-contained instruction** (pointing to the file + location + how to change it), not relying on the previous conversation.
+1. **The framework only defines boundaries, it does not hardcode business logic**: the operable directories (first-level subdirs of `DATA_ROOT`), the toolset (read/write/edit/run + schedule, where run is limited to existing in-project scripts and schedule only writes the fixed externalized `schedules.json`, neither is an arbitrary shell; memory runs get the explicit long-term `memory` tool, never a path parameter; IM sessions additionally get an IM-only `clear_conversation_context` control), the post-write JSON-validity fallback, and automatic git commit. Business schemas and rules are self-described by each data subproject's root `AGENTS.md`, concatenated into the system prompt at runtime.
+2. **Each message = a brand-new `Agent` instance**, but IM channels inject the most recent user-visible conversation turns as prompt context (isolated per channel + conversation, never shared across private chats/groups). The agent still has no internal tool-call / thinking memory, so any "retry/fix" must be a **self-contained instruction** (pointing to the file + location + how to change it), not relying on the previous conversation.
 3. **App / data separation**: this repo (including `.env`) and the `DATA_ROOT` data directory are two separate locations. The data directory contains only the projects being operated on — no source code or secrets.
 4. **Config externalized**: the system prompt, the real `.env`, and `providers.json` (custom model providers) live in `~/.botler-agent/` (overridable via `BOTLER_CONFIG_DIR`), reused across clones / machines. The source-dir `.env` is only a dev fallback.
 5. **Path allowlist is a security boundary**: the agent's tools may only read/write first-level subdirs of `DATA_ROOT`. Do not relax `safePath`, do not add `bash`-class tools to the agent unless explicitly requested and the consequences are understood.
@@ -78,13 +78,16 @@ npm run cover          # c8 coverage of src/ (--all: files no test imports count
 | `internal/paths` | `src/tools/paths.ts` | **security boundary**: lazy allowlist, `safePath`, `Validate()` |
 | `internal/prompt`, `internal/greeting` | `src/prompts/system-prompt.ts`, `src/greeting.ts` | system prompt + routing prompt, greeting short-circuit |
 | `internal/agentrt` (+`/adk`, `/fake`) | `pi-agent-core`/`pi-ai` | Runtime seam, tool loop, adk-go model adapter, deterministic fake |
-| `internal/tools` | `src/tools/*` | read/write/edit/run/schedule/clear_conversation_context + task context |
+| `internal/tools` | `src/tools/*` | read/write/edit/run/schedule/clear_conversation_context/memory + task context |
 | `internal/runner` | `src/runner.ts`, `src/runner/decisions.ts` | two-phase routing, reply extraction, image refs |
 | `internal/dispatch` | `src/dispatcher.ts` | dedup, serial queue, validation, self-heal, commit, logging |
 | `internal/safety` | `src/safety/*` | post-write JSON validation, git commit/push |
 | `internal/scheduler` | `src/scheduler/*` | schedule store, cron/interval/at/once, holidays, engine |
 | `internal/logs` | `src/logging/*` | JSONL task logs, query/summary/token-stats/cleanup |
-| `internal/conversation` | `src/conversation/store.ts` | shared IM recent-turn window |
+| `internal/identity` | — (new in Go) | sender/conversation Identity → isolated session keys + memory tier ownership |
+| `internal/memory` | v2 `memory.rs` reference | explicit long-term memory store, staging/commit, budgets, `/memory` commands, injection |
+| `internal/filelock` | — (new in Go) | cross-process flock for conversation/memory read-modify-write |
+| `internal/conversation` | `src/conversation/store.ts` | per-(channel, conversation) recent-turn window; legacy `im.json` quarantine |
 | `internal/push` | `src/push/*` | contacts + deliver with channel fallback |
 | `internal/channels/*` | `src/channels/*` | Telegram (stdlib), WeChat iLink (openilink-sdk-go) |
 | `internal/monitor`, `internal/webui` | `src/monitor/*`, `src/webui/*` | health/metrics, WebUI API + embedded `index.html` |
@@ -224,6 +227,15 @@ The WeChat channel can receive images the user sends and feed them to the model 
 - `runner.ts` short-circuits: when there is no `projectHint`, the source is not `scheduler`, there are no inbound images, and `isGreeting` is true, it returns `greetingReply()` **without** calling the routing LLM — a deterministic, zero-cost Chinese welcome that lists available subprojects (`projectCapabilities()`). This keeps greetings free and avoids the confusing English `UNKNOWN` template.
 - `fallbackUnknownReply()` is the Chinese fallback when a (non-greeting) message cannot be routed to any subproject; it lists subprojects and, when `hasImages`, adds the image-specific guidance above. Both functions emit user-facing Chinese chat text (the intentional exception to the English-only rule for code/comments/logs).
 
+### 11. Long-term memory (Phase 1, `docs/design/memory-plan.md`)
+
+- **Identity & session isolation (Step 0)**: channels build `identity.Identity{Channel, ConversationID, PrincipalID, IsGroup}` and pass it through `dispatch.Options` → `runner.LogContext` → `tools.TaskContext`. `identity.SessionKey()` returns `telegram:dm:<id>`, `telegram:group:<id>`, `wechat:dm:<id>`; CLI/scheduler have none. Missing Telegram `chat.type` fails closed as a group. Legacy shared `conversations/im.json` is quarantined to `legacy-im.json` on startup and never injected.
+- **Explicit memory CRUD**: a single batch `memory` tool (`scope` + optional `project` + `operations` add/patch/remove/list/read with stable `id`/`version`) plus deterministic `/memory ...` commands (`botler memory ...` CLI shares the layer). Writes are gated by deterministic memory-intent classification: `/memory` and pure memory requests short-circuit to the virtual `__memory__` project BEFORE the single-project short-circuit; mixed requests route normally with writes enabled; ordinary tasks get a read-only memory tool. Group chats are read-only by default (`MEMORY_GROUP_WRITE=1` allows explicit personal tier 1 writes only) and can never read/write tier 3; scheduler tasks only access project tier 2.
+- **Storage**: `BOTLER_CONFIG_DIR/memory/` (0700 dirs / 0600 files, opaque SHA-256 filenames, never under `DATA_ROOT`), atomic write + `.bak`, `flock` across processes, fail-closed on corrupt files, per-scope character budgets, tombstones on delete/patch with explicit re-add override.
+- **Consistency**: tool writes are staged per `taskID`; `dispatch` commits only when the runner's explicit `ExecutionOK` is true and (if data mutated) validation passed, otherwise discards and appends a correction to the reply. `self-heal` never exposes the memory tool. `CommitIfChangedResults` reports per-project git outcomes; git failures are warnings appended to the reply.
+- **Injection & logs**: runner appends `<memory-context>` (and `<project-lessons>`) at Phase 2 (route phase injects a small tier 3 block); echoed blocks are stripped from replies before conversation history. `logs.CollectTaskLog` hard-redacts injected blocks and `memory` tool payloads before JSONL/WebUI; `/memory` command logs keep only subcommand/op count/ids; optional `MEMORY_STRICT_LOG=1` keeps memory-intent logs minimal and suppresses channel-side message bodies.
+- **Out of scope in this phase**: M1 rolling summaries, background reflection/pending approvals, M3 SQLite/FTS5, WebUI memory pages (default closed).
+
 ## Conventions
 
 - **Language**: Code (comments, UI text, identifiers), repo docs, config files (`.env`, `.env.example`, `package.json`, etc.), and runtime log/console strings are all in English. The agent-facing system prompt (`src/prompts/system-prompt.ts`) is the one deliberate exception and stays in Chinese so the agent keeps operating in Chinese with the user. Any Chinese that appears in code, config, or log/console strings must be translated into English; do not introduce new Chinese there. Identifiers are in English. **Exception for user-facing chat replies**: the framework's fixed conversational replies to the user (e.g. the greeting / routing-failure templates in `src/greeting.ts`) may be written in the user's language (Chinese) to match the agent's Chinese interaction; only code, comments, and log/console strings stay English.
@@ -242,7 +254,7 @@ The WeChat channel can receive images the user sends and feed them to the model 
 
 ## Things not to do (red lines)
 
-- Do not relax the `safePath` allowlist or add arbitrary `bash`/shell command tools to the agent (the `run`, `schedule`, and IM-only `clear_conversation_context` tools are the only exceptions: `run` only executes existing python3/node scripts inside allowlisted projects, no shell, args passed directly, 60s timeout; `schedule` only writes the fixed `schedules.json`, no file-path parameter; `clear_conversation_context` only clears the active IM session, no file-path parameter).
+- Do not relax the `safePath` allowlist or add arbitrary `bash`/shell command tools to the agent (the `run`, `schedule`, `memory`, and IM-only `clear_conversation_context` tools are the only exceptions: `run` only executes existing python3/node scripts inside allowlisted projects, no shell, args passed directly, 60s timeout; `schedule` only writes the fixed `schedules.json`, no file-path parameter; `memory` only accesses `BOTLER_CONFIG_DIR/memory/` and takes no file-path parameter; `clear_conversation_context` only clears the active IM session, no file-path parameter).
 - Do not hardcode secrets, paths, or model credentials into source code (always go through `.env`).
 - Do not break "app / data separation": do not put app source code / `.env` into `DATA_ROOT`.
 - Do not change it to concatenate all `text_delta` as the reply.

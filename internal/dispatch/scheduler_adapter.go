@@ -3,6 +3,7 @@ package dispatch
 import (
 	"context"
 
+	"github.com/crossoverJie/botler-agent/internal/identity"
 	"github.com/crossoverJie/botler-agent/internal/scheduler"
 )
 
@@ -20,6 +21,7 @@ func init() {
 				ID:          id,
 				Source:      "scheduler",
 				ProjectHint: projectHint,
+				Identity:    identity.Identity{Channel: "scheduler"},
 			})
 			return scheduler.FireResult{Text: res.Text, Images: res.Images, Status: string(res.Status)}
 		},

@@ -108,7 +108,8 @@
   - **出站图片**：仅微信渠道会发送回复中引用的图片（`![](...)`，须位于 `DATA_ROOT` 允许路径内）；其他渠道会自动剥离图片 Markdown 仅发文本。
 - **IM 渠道公共特性**：
   - **问候短路**：纯问候消息（如 `你好` / `hi`）跳过路由 LLM 调用，零成本返回中文欢迎语并列出当前可用子项目。
-  - **最近对话记忆与重置**：IM 渠道共享受限的最近可见对话窗口（`CONVERSATION_CONTEXT_TURNS`，默认 `5` 轮）以支持简短追问；当用户明确要求开启新任务或重置上下文时，模型会调用 `clear_conversation_context` 清空窗口。
+  - **最近对话记忆与重置**：每个 IM 会话拥有隔离的最近可见对话窗口（`CONVERSATION_CONTEXT_TURNS`，默认 `5` 轮）：Telegram 私聊与群聊、WeChat 不同发送者之间不共享历史；旧的共享 `conversations/im.json` 会隔离为 `legacy-im.json`。当用户明确要求开启新任务或重置上下文时，模型会调用 `clear_conversation_context` 清空当前会话。
+  - **长期记忆（第一阶段）**：`/memory ...` 命令在路由/LLM 之前被确定性拦截；明确记忆请求会路由到虚拟项目 `__memory__`，混合任务则暴露暂存的 `memory` 工具。写入先暂存，任务成功后才提交；群聊默认只读且永不读写 tier 3。
 
 ---
 
@@ -226,3 +227,14 @@
 | `CONVERSATION_CONTEXT_TURNS` | 每个 IM 会话保留的最近可见轮数（`0` 关闭；默认 `5`） |
 | `CONVERSATION_TURN_MAX_CHARS` | 单条存储消息最大字符数（默认 `4000`） |
 | `CONVERSATION_CONTEXT_MAX_CHARS` | 注入上下文总字符数上限，超限优先丢弃最旧轮（默认 `12000`） |
+| `MEMORY_INJECT_MAX_CHARS` | 记忆注入总字符预算（默认 `1500`） |
+| `MEMORY_PERSONAL_MAX_CHARS` | 个人（tier 1）写入上限 / 注入子配额（默认 `400`） |
+| `MEMORY_PROJECT_MAX_CHARS` | 项目（tier 2）写入上限 / 注入子配额（默认 `400`） |
+| `MEMORY_GLOBAL_MAX_CHARS` | 全局（tier 3）写入上限 / 注入子配额（默认 `200`） |
+| `MEMORY_ROUTE_GLOBAL_MAX_CHARS` | 路由阶段全局摘要上限（默认 `300`） |
+| `MEMORY_RECALL_MAX_CHARS` | 预留给后续 M3 召回（默认 `500`） |
+| `PROJECT_LESSONS_MAX_CHARS` | 项目经验文件注入预算（默认 `800`） |
+| `MEMORY_GROUP_WRITE` | `=1` 允许群聊中显式写入个人（tier 1 群聊）记忆（默认只读） |
+| `MEMORY_PRINCIPAL_ALIASES` | 跨渠道 owner 别名，逗号分隔 `channel:principal=owner` |
+| `MEMORY_STRICT_LOG` | `=1` 时记忆意图任务只记最小日志，并在渠道日志中抑制消息正文 |
+| `MEMORY_DIR` | 记忆存储目录（默认 `~/.botler-agent/memory/`，不在 `DATA_ROOT` 内） |

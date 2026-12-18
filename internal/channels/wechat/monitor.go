@@ -10,8 +10,10 @@ import (
 
 	ilink "github.com/openilink/openilink-sdk-go"
 
-	"github.com/crossoverJie/botler-agent/internal/conversation"
+	"github.com/crossoverJie/botler-agent/internal/config"
 	"github.com/crossoverJie/botler-agent/internal/dispatch"
+	"github.com/crossoverJie/botler-agent/internal/identity"
+	"github.com/crossoverJie/botler-agent/internal/memory"
 	statsmon "github.com/crossoverJie/botler-agent/internal/monitor"
 	"github.com/crossoverJie/botler-agent/internal/push"
 )
@@ -97,7 +99,7 @@ func (m *wechatMonitor) flushBatch(ctx context.Context, sender string, s *sessio
 	if !ok {
 		return
 	}
-	logf("[wechat] flushed image batch from %s: %d image(s), text=%q", sender, len(batch.Images), truncate(batch.Text, 40))
+	logf("[wechat] flushed image batch from %s: %d image(s), text=%q", sender, len(batch.Images), channelLogText(batch.Text))
 	m.dispatchAndReply(ctx, s, sender, batch.ContextToken, batch.Text, batch.Images, batch.ID)
 }
 
@@ -130,6 +132,15 @@ func isAllowed(sender, ownerUserID, allowFrom string) bool {
 	return false
 }
 
+// channelLogText truncates the message body for logs, suppressing explicit memory-intent text in
+// strict log mode (the channel logs before dispatch, so it cannot be redacted later).
+func channelLogText(text string) string {
+	if config.C().MemoryStrictLog && memory.HasExplicitIntent(text) {
+		return fmt.Sprintf("<len=%d>", len([]rune(text)))
+	}
+	return truncate(text, 40)
+}
+
 // processMessage handles one inbound message: allowlist → extract text → batch → dispatch → reply.
 func (m *wechatMonitor) processMessage(ctx context.Context, msg ilink.WeixinMessage, s *session) {
 	fromUserID := msg.FromUserID
@@ -138,7 +149,7 @@ func (m *wechatMonitor) processMessage(ctx context.Context, msg ilink.WeixinMess
 
 	// First-deploy observability: log raw metadata so we can confirm what real inbound messages
 	// look like before trusting any skip rule.
-	logf("[wechat] inbound: from=%s type=%d text=%q", orEmpty(fromUserID), int(msg.MessageType), truncate(text, 40))
+	logf("[wechat] inbound: from=%s type=%d text=%q", orEmpty(fromUserID), int(msg.MessageType), channelLogText(text))
 
 	// Robust skip: no sender. Our own outbound echoes are built with an empty from_user_id, so an
 	// empty sender is never a real user message.
@@ -228,12 +239,18 @@ func (m *wechatMonitor) runTask(ctx context.Context, s *session, fromUserID, con
 		}
 	}()
 
+	ident := identity.Identity{
+		Channel:        "wechat",
+		ConversationID: fromUserID,
+		PrincipalID:    fromUserID,
+	}
 	res := dispatchTask(ctx, text, dispatch.Options{
 		ID:            id,
 		Source:        "wechat",
 		Recipient:     &push.Recipient{Source: push.SourceWeChat, UserID: fromUserID},
 		InboundImages: images,
-		SessionKey:    conversation.IMSessionKey,
+		SessionKey:    ident.SessionKey(),
+		Identity:      ident,
 	})
 	// A dedup hit returns a sentinel; never echo it back to the user.
 	if res.Text == dispatch.DuplicateSentinel {

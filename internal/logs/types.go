@@ -158,13 +158,18 @@ type TaskLog struct {
 	ModelCache ModelCacheStats `json:"modelCache"`
 	// Routing is present only on the main execute log when routing ran.
 	Routing *RoutingInfo `json:"routing,omitempty"`
+	// ExecutionOK is the explicit execution outcome used for memory commit decisions (a nil value
+	// means the path did not run an execution phase).
+	ExecutionOK *bool `json:"executionOK,omitempty"`
+	// StopReason records the final assistant stop reason (or "tool-cap").
+	StopReason string `json:"stopReason,omitempty"`
 }
 
 // LegacyProject derives the singular display field from the selected set: non-null only when
-// exactly one real data project was selected. The virtual __scheduler__ project is never a data
-// project, so it yields null too.
+// exactly one real data project was selected. Virtual projects are never data projects, so they
+// yield null too.
 func LegacyProject(projects []string) *string {
-	if len(projects) == 1 && projects[0] != "__scheduler__" {
+	if len(projects) == 1 && projects[0] != "__scheduler__" && projects[0] != "__memory__" {
 		p := projects[0]
 		return &p
 	}

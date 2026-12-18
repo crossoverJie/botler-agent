@@ -52,6 +52,38 @@ func TestLoadSystemPromptInjectsPlaceholders(t *testing.T) {
 	}
 }
 
+func TestLoadSystemPromptUsesMemoryContext(t *testing.T) {
+	withProject(t, "cook", "# cook\n记账\n")
+	got := LoadSystemPrompt([]string{MemoryVirtualProject})
+	if !strings.Contains(got, "长期记忆管理") {
+		t.Fatal("memory virtual project must render the memory section")
+	}
+	if strings.Contains(got, "cook/") {
+		t.Fatal("memory context must not include data-project rules")
+	}
+}
+
+func TestBuildRoutePromptMemoryCandidateAndBlock(t *testing.T) {
+	withProject(t, "cook", "# cook\n记账\n")
+	got := BuildRoutePrompt("记住我喜欢咖啡", RouteOptions{
+		IncludeScheduler: true,
+		IncludeMemory:    true,
+		MemoryBlock:      "<memory-context>\n全局偏好\n</memory-context>",
+	})
+	if !strings.Contains(got, MemoryVirtualProject) || !strings.Contains(got, "纯记忆管理") {
+		t.Fatalf("missing memory candidate: %s", got)
+	}
+	if !strings.Contains(got, "全局偏好") {
+		t.Fatalf("missing route memory block: %s", got)
+	}
+	if got := BuildRoutePrompt("hi", RouteOptions{}); strings.Contains(got, "纯记忆管理") {
+		t.Fatalf("memory candidate line must only appear when enabled: %s", got)
+	}
+	if !strings.Contains(MemoryInstructions(), "陈述句") {
+		t.Fatal("memory instructions must carry the guardrails")
+	}
+}
+
 func TestLoadSystemPromptUsesSchedulerContext(t *testing.T) {
 	withProject(t, "cook", "# cook\n记账\n")
 	got := LoadSystemPrompt([]string{SchedulerVirtualProject})

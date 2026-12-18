@@ -17,8 +17,11 @@ import (
 	"github.com/crossoverJie/botler-agent/internal/channels/telegram"
 	"github.com/crossoverJie/botler-agent/internal/channels/wechat"
 	"github.com/crossoverJie/botler-agent/internal/config"
+	"github.com/crossoverJie/botler-agent/internal/conversation"
 	"github.com/crossoverJie/botler-agent/internal/dispatch"
+	"github.com/crossoverJie/botler-agent/internal/identity"
 	"github.com/crossoverJie/botler-agent/internal/initcmd"
+	"github.com/crossoverJie/botler-agent/internal/memory"
 	"github.com/crossoverJie/botler-agent/internal/monitor"
 	"github.com/crossoverJie/botler-agent/internal/paths"
 	"github.com/crossoverJie/botler-agent/internal/scheduler"
@@ -60,6 +63,33 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Quarantine the legacy shared conversations/im.json (never auto-assigned to any identity).
+	if err := conversation.QuarantineLegacy(); err != nil {
+		fmt.Fprintf(os.Stderr, "[main] quarantine legacy conversation failed: %v\n", err)
+	}
+	// Discard stale staged-memory files left by crashed processes (metadata only).
+	if removed, err := memory.CleanupStalePending(config.C()); err != nil {
+		fmt.Fprintf(os.Stderr, "[main] stale memory cleanup failed: %v\n", err)
+	} else if removed > 0 {
+		fmt.Fprintf(os.Stderr, "[main] discarded %d stale pending memory file(s)\n", removed)
+	}
+
+	// CLI management: `botler memory ...` uses the same command layer as /memory in chat.
+	if len(args) > 0 && args[0] == "memory" {
+		cmd := memory.CommandPrefix
+		if len(args) > 1 {
+			cmd += " " + strings.Join(args[1:], " ")
+		}
+		res := memory.ExecuteCommand(memory.Access{
+			Identity: identity.Identity{Channel: "cli", PrincipalID: "local"},
+		}, cmd)
+		fmt.Println(res.Reply)
+		if !res.Success {
+			os.Exit(1)
+		}
+		return
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -83,7 +113,10 @@ func main() {
 
 	// CLI one-shot mode: run a single message and exit (local debugging / end-to-end testing).
 	if positional != "" {
-		reply := dispatch.Dispatch(ctx, positional, dispatch.Options{Source: "cli"})
+		reply := dispatch.Dispatch(ctx, positional, dispatch.Options{
+			Source:   "cli",
+			Identity: identity.Identity{Channel: "cli", PrincipalID: "local"},
+		})
 		fmt.Println(reply.Text)
 		if len(reply.Images) > 0 {
 			fmt.Printf("[images] %s\n", strings.Join(reply.Images, ", "))

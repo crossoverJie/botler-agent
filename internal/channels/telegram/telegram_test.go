@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/crossoverJie/botler-agent/internal/config"
-	"github.com/crossoverJie/botler-agent/internal/conversation"
 	"github.com/crossoverJie/botler-agent/internal/dispatch"
 	"github.com/crossoverJie/botler-agent/internal/push"
 )
@@ -68,8 +67,11 @@ func TestHandleUpdateDispatchesWithDedupIDAndRecipient(t *testing.T) {
 	if got.Source != "telegram" {
 		t.Fatalf("source = %q", got.Source)
 	}
-	if got.SessionKey != conversation.IMSessionKey {
+	if got.SessionKey != "telegram:dm:42" {
 		t.Fatalf("sessionKey = %q", got.SessionKey)
+	}
+	if got.Identity.Channel != "telegram" || got.Identity.ConversationID != "42" || got.Identity.PrincipalID != "7" || got.Identity.IsGroup {
+		t.Fatalf("identity = %+v", got.Identity)
 	}
 	if got.Recipient == nil || got.Recipient.Source != push.SourceTelegram || got.Recipient.UserID != "42" {
 		t.Fatalf("recipient = %+v", got.Recipient)
@@ -383,7 +385,65 @@ func testMessage(chatID, messageID int64, text string) *message {
 
 func testMessageJSON(chatID, messageID int64, text string) []byte {
 	return []byte(fmt.Sprintf(
-		`{"message_id":%d,"text":%q,"chat":{"id":%d},"from":{"id":7,"username":"tester"}}`,
+		`{"message_id":%d,"text":%q,"chat":{"id":%d,"type":"private"},"from":{"id":7,"username":"tester"}}`,
 		messageID, text, chatID,
 	))
+}
+
+func TestGroupMessageUsesGroupIdentityAndMissingTypeFailsClosed(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"ok":true,"result":{}}`))
+	}))
+	defer srv.Close()
+	ch := newTestChannel(t, srv.URL, "")
+	var got dispatch.Options
+	ch.dispatchFn = func(_ context.Context, _ string, opts dispatch.Options) dispatch.Result {
+		got = opts
+		return dispatch.Result{Text: "ok"}
+	}
+	ch.handleUpdate(context.Background(), update{Message: &message{
+		MessageID: 1,
+		Text:      "hi",
+		Chat: struct {
+			ID   int64  `json:"id"`
+			Type string `json:"type"`
+		}{ID: -100, Type: "supergroup"},
+		From: &struct {
+			ID       int64  `json:"id"`
+			Username string `json:"username"`
+		}{ID: 7},
+	}})
+	if !got.Identity.IsGroup || got.SessionKey != "telegram:group:-100" {
+		t.Fatalf("group identity/session = %+v / %q", got.Identity, got.SessionKey)
+	}
+	// Missing chat.type must fail closed as a group.
+	ch.handleUpdate(context.Background(), update{Message: &message{
+		MessageID: 2,
+		Text:      "hi",
+		Chat: struct {
+			ID   int64  `json:"id"`
+			Type string `json:"type"`
+		}{ID: 42},
+		From: &struct {
+			ID       int64  `json:"id"`
+			Username string `json:"username"`
+		}{ID: 7},
+	}})
+	if !got.Identity.IsGroup {
+		t.Fatalf("missing chat.type must fail closed as group: %+v", got.Identity)
+	}
+}
+
+func TestChannelLogTextStrictMode(t *testing.T) {
+	prev := config.C()
+	config.Set(&config.Config{MemoryStrictLog: true})
+	t.Cleanup(func() { config.Set(prev) })
+	got := channelLogText("记住我的秘密")
+	if strings.Contains(got, "秘密") || !strings.Contains(got, "<len=") {
+		t.Fatalf("strict mode must suppress memory intent body: %s", got)
+	}
+	normal := channelLogText("记一笔账")
+	if !strings.Contains(normal, "记一笔账") {
+		t.Fatalf("ordinary text should still log: %s", normal)
+	}
 }

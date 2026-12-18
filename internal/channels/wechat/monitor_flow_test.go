@@ -326,6 +326,12 @@ func TestProcessMessageDispatchesImageImmediatelyWhenBatchingDisabled(t *testing
 		if opts.ID != "2" {
 			t.Fatalf("unexpected id: %q", opts.ID)
 		}
+		if opts.Identity.Channel != "wechat" || opts.Identity.ConversationID != "owner" || opts.Identity.PrincipalID != "owner" {
+			t.Fatalf("unexpected identity: %+v", opts.Identity)
+		}
+		if opts.SessionKey != "wechat:dm:owner" {
+			t.Fatalf("unexpected session key: %q", opts.SessionKey)
+		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("with batching disabled the image must dispatch immediately")
 	}
