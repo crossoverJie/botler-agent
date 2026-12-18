@@ -232,7 +232,7 @@
 | `MEMORY_PROJECT_MAX_CHARS` | 项目（tier 2）写入上限 / 注入子配额（默认 `400`） |
 | `MEMORY_GLOBAL_MAX_CHARS` | 全局（tier 3）写入上限 / 注入子配额（默认 `200`） |
 | `MEMORY_ROUTE_GLOBAL_MAX_CHARS` | 路由阶段全局摘要上限（默认 `300`） |
-| `MEMORY_RECALL_MAX_CHARS` | 预留给后续 M3 召回（默认 `500`） |
+| `MEMORY_RECALL_MAX_CHARS` | 摘要和最近轮次之后，自动历史召回可用的最大字符预算（默认 `500`） |
 | `PROJECT_LESSONS_MAX_CHARS` | 项目经验文件注入预算（默认 `800`） |
 | `MEMORY_GROUP_WRITE` | `=1` 允许群聊中显式写入个人（tier 1 群聊）记忆（默认只读） |
 | `MEMORY_PRINCIPAL_ALIASES` | 跨渠道 owner 别名，逗号分隔 `channel:principal=owner` |
@@ -252,5 +252,27 @@
 | `MEMORY_REFLECTION_NOTIFY` | `=1` 时在创建新待审提案后发送只含数量的提示 |
 | `MEMORY_REFLECTION_RESULT_TTL` | 交付后进程内完成结果的等待上限（默认 `10m`） |
 | `MEMORY_REFLECTION_RESULT_CACHE_SIZE` | 进程内已交付完成结果的最大条目数（默认 `128`） |
+| `HISTORY_SEARCH_ENABLED` | `=1` 启用基于派生 SQLite 数据库的显式历史检索和索引（默认 `0`） |
+| `HISTORY_AUTO_RECALL` | `=1` 启用项目路由之后的有界自动历史召回（默认 `0`） |
+| `HISTORY_INDEX_INTERVAL` | 增量索引和必要删除确认的维护间隔（默认 `5m`） |
+| `HISTORY_MAX_DB_BYTES` | 数据库加 WAL/SHM 超过该大小时停止新增索引（默认 `536870912`） |
+| `HISTORY_BOUNDED_LIKE_LIMIT` | 单汉字和非 CJK 一至两字符退化路径的候选上限；大于 `10000` 会被压到上限 |
+| `HISTORY_RECALL_MAX_RESULTS` | 自动召回最多注入的记录数（硬上限 `3`，默认 `3`） |
+| `TASK_LOG_RETENTION` | 可选的源任务日志自动清理与匿名导入保留期（默认 `0`；未配置时拒绝导入） |
 
 开启 `MEMORY_REFLECTION_ENABLED=1` 后，反思会把有界 JSON 快照发送给专用的 `MEMORY_REFLECTION_PROVIDER` / `MEMORY_REFLECTION_MODEL`。快照可能包含 `user_text` 和 `reply_text`（各自最多截断到 4000 rune）、不透明身份引用、项目/触发信号/结果/任务元数据、附件类型以及不含正文的运行结果；序列化后的快照上限为 8000 字符。快照不包含系统提示词、注入记忆、完整工具参数/结果、脚本 stderr、隐藏思考或会话归档。反思 provider 可以与 `PI_PROVIDER` 不同，开启前请确认其隐私与计费条款。
+
+M3 历史索引是位于 `<BOTLER_CONFIG_DIR>/memory/history.sqlite` 的可重建副本；会话归档、M2 文件和任务日志仍是来源。数据库只保存由本机密钥 HMAC 派生的不透明作用域标识，不保存原始渠道会话 key 或 principal。设置 `HISTORY_SEARCH_ENABLED=1` 后会向执行阶段暴露只读 `history` 工具。`HISTORY_AUTO_RECALL` 默认关闭，只在项目确定后的执行提示词阶段注入最多三条原始记录，不参与路由。渠道工具不会同步扫描索引：新归档轮次在下一次 `HISTORY_INDEX_INTERVAL` 维护后可见，每次结果都会返回 `index_lag_ms`。
+
+本机管理命令：
+
+```bash
+botler history import --dry-run <file-or-directory>
+botler history import <file-or-directory>
+botler history search --anonymous [--project NAME] <query>
+botler history status
+botler history rebuild
+botler history delete (--anonymous|--session KEY|--project NAME) --yes
+```
+
+只有在 `TASK_LOG_RETENTION` 明确规定源任务日志清理时间后才允许匿名导入。导入记录只能通过本机 CLI 显式加 `--anonymous` 查看；普通 IM 搜索、群聊、scheduler 任务和自动召回都不能读取。

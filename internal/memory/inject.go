@@ -288,8 +288,10 @@ func BuildProjectLessonsBlock(projects []string, cfg *config.Config) string {
 var (
 	memoryBlockRe    = regexp.MustCompile(`(?s)<memory-context>.*?</memory-context>`)
 	lessonsBlockRe   = regexp.MustCompile(`(?s)<project-lessons>.*?</project-lessons>`)
+	historyBlockRe   = regexp.MustCompile(`(?s)<history-context>.*?</history-context>`)
 	openMemoryTagRe  = regexp.MustCompile(`(?s)<memory-context>.*$`)
 	openLessonsTagRe = regexp.MustCompile(`(?s)<project-lessons>.*$`)
+	openHistoryTagRe = regexp.MustCompile(`(?s)<history-context>.*$`)
 )
 
 // StripInjectedBlocks removes any injected memory/project-lessons blocks the model may have echoed.
@@ -297,7 +299,9 @@ var (
 func StripInjectedBlocks(text string) string {
 	out := memoryBlockRe.ReplaceAllString(text, "")
 	out = lessonsBlockRe.ReplaceAllString(out, "")
+	out = historyBlockRe.ReplaceAllString(out, "")
 	out = openMemoryTagRe.ReplaceAllString(out, "")
 	out = openLessonsTagRe.ReplaceAllString(out, "")
+	out = openHistoryTagRe.ReplaceAllString(out, "")
 	return strings.TrimSpace(out)
 }

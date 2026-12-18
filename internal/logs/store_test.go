@@ -1,12 +1,14 @@
 package logs
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/crossoverJie/botler-agent/internal/config"
+	"github.com/crossoverJie/botler-agent/internal/deletion"
 )
 
 func withTempLogDir(t *testing.T) string {
@@ -305,3 +307,55 @@ func TestDiskUsageAndCleanup(t *testing.T) {
 }
 
 func strptr(s string) *string { return &s }
+
+func TestCleanupWritesHistoryDeletionIntentBeforeRemovingSource(t *testing.T) {
+	dir := t.TempDir()
+	memoryDir := filepath.Join(dir, "memory")
+	if err := os.MkdirAll(memoryDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(memoryDir, "history.sqlite"), []byte("placeholder"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{LogDir: filepath.Join(dir, "logs"), MemoryDir: memoryDir}
+	prev := config.C()
+	config.Set(cfg)
+	t.Cleanup(func() { config.Set(prev) })
+	ts := time.Date(2026, 4, 1, 8, 0, 0, 0, time.Local).UnixMilli()
+	AppendTaskLog(logAt("history-cleanup", ts, StatusSuccess, []string{"notes"}, "cli"))
+	res := CleanupLogs(CleanupOptions{Days: []string{"2026-04-01"}})
+	if len(res.Deleted) != 1 {
+		t.Fatalf("cleanup result: %+v", res)
+	}
+	intents, err := deletion.List(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(intents) != 1 || len(intents[0].Intent.RecordIDs) != 1 {
+		t.Fatalf("deletion intent: %+v", intents)
+	}
+	if _, err := os.Stat(filepath.Join(cfg.LogDir, "2026-04-01.jsonl")); !os.IsNotExist(err) {
+		t.Fatalf("source log still exists: %v", err)
+	}
+}
+
+func TestCleanupExpiredAndRetentionMaintenance(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &config.Config{
+		LogDir:           filepath.Join(dir, "logs"),
+		MemoryDir:        filepath.Join(dir, "memory"),
+		TaskLogRetention: 24 * time.Hour,
+	}
+	prev := config.C()
+	config.Set(cfg)
+	t.Cleanup(func() { config.Set(prev) })
+	ts := time.Date(2026, 4, 1, 8, 0, 0, 0, time.Local).UnixMilli()
+	AppendTaskLog(logAt("expired", ts, StatusSuccess, []string{"notes"}, "cli"))
+	res := CleanupExpired(time.Date(2026, 4, 5, 0, 0, 0, 0, time.Local), 24*time.Hour)
+	if len(res.Deleted) != 1 || res.Deleted[0] != "2026-04-01.jsonl" {
+		t.Fatalf("expired cleanup: %+v", res)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	StartRetentionMaintenance(ctx, cfg)
+}

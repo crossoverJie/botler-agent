@@ -8,7 +8,7 @@ This file is for AI coding assistants (and any contributors) working in this rep
 
 Key design principles (understand before changing, do not break):
 
-1. **The framework only defines boundaries, it does not hardcode business logic**: the operable directories (first-level subdirs of `DATA_ROOT`), the toolset (read/write/edit/run + schedule, where run is limited to existing in-project scripts and schedule only writes the fixed externalized `schedules.json`, neither is an arbitrary shell; memory runs get the explicit long-term `memory` tool, never a path parameter; IM sessions additionally get an IM-only `clear_conversation_context` control), the post-write JSON-validity fallback, and automatic git commit. Business schemas and rules are self-described by each data subproject's root `AGENTS.md`, concatenated into the system prompt at runtime.
+1. **The framework only defines boundaries, it does not hardcode business logic**: the operable directories (first-level subdirs of `DATA_ROOT`), the toolset (read/write/edit/run + schedule, where run is limited to existing in-project scripts and schedule only writes the fixed externalized `schedules.json`, neither is an arbitrary shell; memory runs get the explicit long-term `memory` tool, never a path parameter; `HISTORY_SEARCH_ENABLED=1` adds the read-only `history` tool for the bounded derived index; IM sessions additionally get an IM-only `clear_conversation_context` control), the post-write JSON-validity fallback, and automatic git commit. Business schemas and rules are self-described by each data subproject's root `AGENTS.md`, concatenated into the system prompt at runtime.
 2. **Each message = a brand-new `Agent` instance**, but IM channels inject the most recent user-visible conversation turns as prompt context (isolated per channel + conversation, never shared across private chats/groups). The agent still has no internal tool-call / thinking memory, so any "retry/fix" must be a **self-contained instruction** (pointing to the file + location + how to change it), not relying on the previous conversation.
 3. **App / data separation**: this repo (including `.env`) and the `DATA_ROOT` data directory are two separate locations. The data directory contains only the projects being operated on — no source code or secrets.
 4. **Config externalized**: the system prompt, the real `.env`, and `providers.json` (custom model providers) live in `~/.botler-agent/` (overridable via `BOTLER_CONFIG_DIR`), reused across clones / machines. The source-dir `.env` is only a dev fallback.
@@ -78,7 +78,7 @@ npm run cover          # c8 coverage of src/ (--all: files no test imports count
 | `internal/paths` | `src/tools/paths.ts` | **security boundary**: lazy allowlist, `safePath`, `Validate()` |
 | `internal/prompt`, `internal/greeting` | `src/prompts/system-prompt.ts`, `src/greeting.ts` | system prompt + routing prompt, greeting short-circuit |
 | `internal/agentrt` (+`/adk`, `/fake`) | `pi-agent-core`/`pi-ai` | Runtime seam, tool loop, adk-go model adapter, deterministic fake |
-| `internal/tools` | `src/tools/*` | read/write/edit/run/schedule/clear_conversation_context/memory + task context |
+| `internal/tools` | `src/tools/*` | read/write/edit/run/schedule/clear_conversation_context/memory/history + task context |
 | `internal/runner` | `src/runner.ts`, `src/runner/decisions.ts` | two-phase routing, reply extraction, image refs |
 | `internal/dispatch` | `src/dispatcher.ts` | dedup, serial queue, validation, self-heal, commit, logging |
 | `internal/safety` | `src/safety/*` | post-write JSON validation, git commit/push |
@@ -86,6 +86,7 @@ npm run cover          # c8 coverage of src/ (--all: files no test imports count
 | `internal/logs` | `src/logging/*` | JSONL task logs, query/summary/token-stats/cleanup |
 | `internal/identity` | — (new in Go) | sender/conversation Identity → isolated session keys + memory tier ownership |
 | `internal/memory` | v2 `memory.rs` reference | explicit long-term memory store, staging/commit, budgets, `/memory` commands, injection |
+| `internal/history` | M3 design | derived SQLite/FTS5 history, opaque scoped search, import, deletion reconciliation and auto recall |
 | `internal/filelock` | — (new in Go) | cross-process flock for conversation/memory read-modify-write |
 | `internal/conversation` | `src/conversation/store.ts` | per-(channel, conversation) recent-turn window; legacy `im.json` quarantine |
 | `internal/push` | `src/push/*` | contacts + deliver with channel fallback |
@@ -235,6 +236,7 @@ The WeChat channel can receive images the user sends and feed them to the model 
 - **Consistency**: tool writes are staged per `taskID`; `dispatch` commits only when the runner's explicit `ExecutionOK` is true and (if data mutated) validation passed, otherwise discards and appends a correction to the reply. `self-heal` never exposes the memory tool. `CommitIfChangedResults` reports per-project git outcomes; git failures are warnings appended to the reply.
 - **Injection & logs**: runner appends `<memory-context>` (and `<project-lessons>`) at Phase 2 (route phase injects a small tier 3 block); echoed blocks are stripped from replies before conversation history. `logs.CollectTaskLog` hard-redacts injected blocks and `memory` tool payloads before JSONL/WebUI; `/memory` command logs keep only subcommand/op count/ids; optional `MEMORY_STRICT_LOG=1` keeps memory-intent logs minimal and suppresses channel-side message bodies.
 - **Out of scope in this phase**: M1 rolling summaries, background reflection/pending approvals, M3 SQLite/FTS5, WebUI memory pages (default closed).
+- **M3 history search (opt-in)**: `internal/history` maintains a rebuildable `memory/history.sqlite` derived from committed conversation archives and explicitly imported anonymous task logs. HMAC-derived scope IDs keep private/group conversation history separate without storing raw keys, and imported records are CLI-only; no project-shared or scheduler automation scope exists until a trusted writer is defined. Chinese two-or-more-character queries use bigram, single Han uses unigram, non-CJK length >=3 uses FTS5 trigram, and short fragments use a 10,000-candidate bounded `LIKE`. Search never accepts database paths or raw scopes, auto recall is off by default and execution-phase only, and deletions use the shared `DeletionIntent` so unconfirmed rows are hidden even while SQLite is offline.
 
 ## Conventions
 
@@ -254,7 +256,7 @@ The WeChat channel can receive images the user sends and feed them to the model 
 
 ## Things not to do (red lines)
 
-- Do not relax the `safePath` allowlist or add arbitrary `bash`/shell command tools to the agent (the `run`, `schedule`, `memory`, and IM-only `clear_conversation_context` tools are the only exceptions: `run` only executes existing python3/node scripts inside allowlisted projects, no shell, args passed directly, 60s timeout; `schedule` only writes the fixed `schedules.json`, no file-path parameter; `memory` only accesses `BOTLER_CONFIG_DIR/memory/` and takes no file-path parameter; `clear_conversation_context` only clears the active IM session, no file-path parameter).
+- Do not relax the `safePath` allowlist or add arbitrary `bash`/shell command tools to the agent (the `run`, `schedule`, `memory`, read-only `history`, and IM-only `clear_conversation_context` controls are the only framework exceptions: `run` only executes existing python3/node scripts inside allowlisted projects, no shell, args passed directly, 60s timeout; `schedule` only writes the fixed `schedules.json`, no file-path parameter; `memory` only accesses `BOTLER_CONFIG_DIR/memory/` and takes no file-path parameter; `history` only reads the derived `BOTLER_CONFIG_DIR/memory/history.sqlite` through framework-computed scopes and takes no database/path/SQL parameter; `clear_conversation_context` only clears the active IM session, no file-path parameter).
 - Do not hardcode secrets, paths, or model credentials into source code (always go through `.env`).
 - Do not break "app / data separation": do not put app source code / `.env` into `DATA_ROOT`.
 - Do not change it to concatenate all `text_delta` as the reply.

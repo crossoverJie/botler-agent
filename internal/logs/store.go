@@ -2,6 +2,9 @@ package logs
 
 import (
 	"bufio"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -12,6 +15,7 @@ import (
 	"time"
 
 	"github.com/crossoverJie/botler-agent/internal/config"
+	"github.com/crossoverJie/botler-agent/internal/deletion"
 )
 
 // dayFileRe is the strict day-file name (YYYY-MM-DD.jsonl). Used to reject path traversal and
@@ -684,8 +688,31 @@ func CleanupLogs(opts CleanupOptions) CleanupResult {
 			}
 		}
 		if !opts.DryRun {
-			if err := os.Remove(filepath.Join(logDir(), name)); err != nil {
+			path := filepath.Join(logDir(), name)
+			intentPath := ""
+			if deletion.DBExists(config.C()) {
+				ids, err := importedRecordIDs(path)
+				if err != nil {
+					warnf("[logging] cleanup deferred for %s: %v", name, err)
+					continue
+				}
+				if len(ids) > 0 {
+					intentPath, err = deletion.Save(config.C(), &deletion.Intent{
+						SourceType: "imported_task_log",
+						RecordIDs:  ids,
+						Consumers:  []deletion.Consumer{{Name: deletion.ConsumerHistorySearch}},
+					})
+					if err != nil {
+						warnf("[logging] cleanup deferred for %s: %v", name, err)
+						continue
+					}
+				}
+			}
+			if err := os.Remove(path); err != nil {
 				warnf("[logging] cleanup failed for %s: %v", name, err)
+				if intentPath != "" {
+					_ = os.Remove(intentPath)
+				}
 				continue
 			}
 		}
@@ -699,6 +726,82 @@ func CleanupLogs(opts CleanupOptions) CleanupResult {
 		remaining = usage.TotalBytes - freed
 	}
 	return CleanupResult{Deleted: deleted, FreedBytes: freed, RemainingBytes: remaining}
+}
+
+func importedRecordIDs(path string) ([]string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, 64*1024), maxLineSize)
+	lineOrdinal := 0
+	var ids []string
+	for scanner.Scan() {
+		lineOrdinal++
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var entry TaskLog
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			continue
+		}
+		text := deletion.ImportedVisibleText(entry.UserMessage, entry.ReplyText)
+		if text == "" {
+			continue
+		}
+		sum := sha256.Sum256([]byte(text))
+		ids = append(ids, deletion.ImportedTaskLogID(entry.TaskID, entry.Phase, entry.StartedAt,
+			lineOrdinal, hex.EncodeToString(sum[:])))
+	}
+	return ids, scanner.Err()
+}
+
+// CleanupExpired removes whole day files whose source retention deadline has passed and leaves
+// history deletion intents before unlinking any file.
+func CleanupExpired(now time.Time, retention time.Duration) CleanupResult {
+	if retention <= 0 {
+		return CleanupResult{Deleted: []string{}}
+	}
+	var days []string
+	for _, file := range DiskUsage().Files {
+		day, err := time.ParseInLocation("2006-01-02", file.Day, time.Local)
+		if err != nil {
+			continue
+		}
+		deadline := day.AddDate(0, 0, 1).Add(retention)
+		if !deadline.After(now) {
+			days = append(days, file.Day)
+		}
+	}
+	if len(days) == 0 {
+		return CleanupResult{Deleted: []string{}}
+	}
+	return CleanupLogs(CleanupOptions{Days: days})
+}
+
+// StartRetentionMaintenance applies the configured source-log retention independently of whether
+// the derived history index is enabled.
+func StartRetentionMaintenance(ctx context.Context, cfg *config.Config) {
+	if cfg == nil || cfg.TaskLogRetention <= 0 {
+		return
+	}
+	run := func() {
+		CleanupExpired(time.Now(), cfg.TaskLogRetention)
+	}
+	run()
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			run()
+		}
+	}
 }
 
 // warnf reports logging-side failures on stderr. Logging must never break the main flow, so a

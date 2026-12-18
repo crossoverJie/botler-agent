@@ -8,6 +8,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"flag"
 	"fmt"
 	"os"
 	"os/signal"
@@ -20,8 +22,10 @@ import (
 	"github.com/crossoverJie/botler-agent/internal/config"
 	"github.com/crossoverJie/botler-agent/internal/conversation"
 	"github.com/crossoverJie/botler-agent/internal/dispatch"
+	"github.com/crossoverJie/botler-agent/internal/history"
 	"github.com/crossoverJie/botler-agent/internal/identity"
 	"github.com/crossoverJie/botler-agent/internal/initcmd"
+	"github.com/crossoverJie/botler-agent/internal/logs"
 	"github.com/crossoverJie/botler-agent/internal/memory"
 	"github.com/crossoverJie/botler-agent/internal/monitor"
 	"github.com/crossoverJie/botler-agent/internal/paths"
@@ -114,6 +118,15 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	cfg := config.C()
+	if len(args) > 0 && args[0] == "history" {
+		if err := runHistoryCLI(ctx, cfg, args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, "❌ "+err.Error())
+			os.Exit(1)
+		}
+		return
+	}
+
 	switch positional {
 	case "wechat-login":
 		if err := wechat.Login(ctx); err != nil {
@@ -127,7 +140,16 @@ func main() {
 		return
 	}
 
-	cfg := config.C()
+	if positional != "" {
+		if cfg.TaskLogRetention > 0 {
+			logs.CleanupExpired(time.Now(), cfg.TaskLogRetention)
+		}
+		if history.Exists(cfg) || cfg.HistorySearchEnabled {
+			if status := history.Maintain(ctx, cfg); status.LastError != "" {
+				fmt.Fprintln(os.Stderr, "[history] maintenance failed: "+status.LastError)
+			}
+		}
+	}
 	if positional == "" {
 		fmt.Printf("[main] model: %s/%s (config: %s)\n", cfg.Provider, cfg.Model, config.UserConfigDir())
 		var summaryModel conversation.Summarizer
@@ -135,6 +157,14 @@ func main() {
 			summaryModel, _ = runner.NewConversationSummarizer()
 		}
 		conversation.StartMaintenance(ctx, summaryModel)
+		if cfg.TaskLogRetention > 0 {
+			go logs.StartRetentionMaintenance(ctx, cfg)
+		}
+		if history.Exists(cfg) || cfg.HistorySearchEnabled {
+			go history.StartMaintenance(ctx, cfg, func(format string, values ...any) {
+				fmt.Fprintf(os.Stderr, format+"\n", values...)
+			})
+		}
 	}
 
 	// CLI one-shot mode: run a single message and exit (local debugging / end-to-end testing).
@@ -196,4 +226,128 @@ func main() {
 
 	<-ctx.Done()
 	fmt.Println("[main] shutting down")
+}
+
+func runHistoryCLI(ctx context.Context, cfg *config.Config, args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("usage: botler history {import|search|status|rebuild|delete}")
+	}
+	switch args[0] {
+	case "import":
+		fs := flag.NewFlagSet("history import", flag.ContinueOnError)
+		dryRun := fs.Bool("dry-run", false, "report only; do not write the derived database")
+		untilRaw := fs.String("until", "", "optional RFC3339 cutoff no later than the source retention deadline")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if fs.NArg() != 1 {
+			return fmt.Errorf("usage: botler history import [--dry-run] [--until RFC3339] <file|directory>")
+		}
+		opts := history.ImportOptions{DryRun: *dryRun}
+		if strings.TrimSpace(*untilRaw) != "" {
+			until, err := time.Parse(time.RFC3339, strings.TrimSpace(*untilRaw))
+			if err != nil {
+				return fmt.Errorf("invalid --until: %w", err)
+			}
+			opts.Until = &until
+		}
+		report, err := history.ImportTaskLogs(ctx, cfg, fs.Arg(0), opts)
+		if err != nil {
+			return err
+		}
+		body, _ := json.MarshalIndent(report, "", "  ")
+		fmt.Println(string(body))
+		return nil
+	case "search":
+		if !cfg.HistorySearchEnabled {
+			return fmt.Errorf("history search is disabled; set HISTORY_SEARCH_ENABLED=1 first")
+		}
+		_ = history.Maintain(ctx, cfg)
+		fs := flag.NewFlagSet("history search", flag.ContinueOnError)
+		project := fs.String("project", "", "optional allowed project")
+		anonymous := fs.Bool("anonymous", false, "explicitly include imported_anonymous records")
+		limit := fs.Int("limit", 10, "result count (max 10)")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if !*anonymous {
+			return fmt.Errorf("local history search currently requires --anonymous; use the channel history tool for conversation history")
+		}
+		query := strings.TrimSpace(strings.Join(fs.Args(), " "))
+		if query == "" {
+			return fmt.Errorf("usage: botler history search --anonymous [--project NAME] <query>")
+		}
+		var projects []string
+		if strings.TrimSpace(*project) != "" {
+			projects = []string{strings.TrimSpace(*project)}
+		}
+		result, err := history.Query(ctx, history.Access{
+			Identity:         identity.Identity{Channel: "cli", PrincipalID: "local"},
+			SelectedProjects: projects,
+			AnonymousImport:  *anonymous,
+		}, cfg, history.Args{Action: history.ActionSearch, Query: query, Project: *project, Limit: *limit})
+		if err != nil {
+			return err
+		}
+		fmt.Println(history.FormatResult(result))
+		return nil
+	case "status":
+		status := history.Status(ctx, cfg)
+		body, _ := json.MarshalIndent(status, "", "  ")
+		fmt.Println(string(body))
+		return nil
+	case "rebuild":
+		if len(args) != 1 {
+			return fmt.Errorf("usage: botler history rebuild")
+		}
+		if err := history.Rebuild(ctx, cfg); err != nil {
+			return err
+		}
+		fmt.Println("History index rebuilt from current sources.")
+		return nil
+	case "delete":
+		fs := flag.NewFlagSet("history delete", flag.ContinueOnError)
+		anonymous := fs.Bool("anonymous", false, "delete the complete imported_anonymous scope")
+		sessionKey := fs.String("session", "", "delete one local session's archived and indexed history")
+		project := fs.String("project", "", "delete one project's archived and imported history")
+		yes := fs.Bool("yes", false, "confirm the irreversible history deletion")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		selected := 0
+		if *anonymous {
+			selected++
+		}
+		if strings.TrimSpace(*sessionKey) != "" {
+			selected++
+		}
+		if strings.TrimSpace(*project) != "" {
+			selected++
+		}
+		if !*yes || selected != 1 {
+			return fmt.Errorf("usage: botler history delete (--anonymous|--session KEY|--project NAME) --yes")
+		}
+		var count int
+		var err error
+		if *anonymous {
+			count, err = history.DeleteAnonymous(ctx, cfg)
+		} else if strings.TrimSpace(*project) != "" {
+			count, err = history.DeleteProjectHistory(ctx, cfg, strings.TrimSpace(*project))
+		} else {
+			count, err = history.DeleteSessionHistory(ctx, cfg, strings.TrimSpace(*sessionKey))
+		}
+		if err != nil {
+			return err
+		}
+		if *anonymous {
+			fmt.Printf("Deleted %d imported history record(s) and cleared their import tracking. Original task logs remain an independent source. OS snapshots, WAL remnants, backups, and data already sent to model providers may still retain bytes.\n", count)
+		} else if strings.TrimSpace(*project) != "" {
+			fmt.Printf("Deleted %d history record(s) for project %s from conversation archives and the derived index; original task logs remain independent. OS snapshots, WAL remnants, backups, and data already sent to model providers may still retain bytes.\n", count, strings.TrimSpace(*project))
+		} else {
+			fmt.Printf("Deleted %d history record(s) from the session archive and derived index. OS snapshots, WAL remnants, backups, and data already sent to model providers may still retain bytes.\n", count)
+		}
+		return nil
+	default:
+		return fmt.Errorf("unknown history command %q", args[0])
+	}
 }

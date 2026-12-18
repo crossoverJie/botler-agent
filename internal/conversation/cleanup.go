@@ -89,7 +89,7 @@ func deleteSegmentLocked(dir string, state *archiveState, path string, now time.
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	return completeDeletionIntent(intentPath, intent, "conversation_summary", now)
+	return completeDeletionIntent(intentPath, "conversation_summary", now)
 }
 
 func rotateForCleanupLocked(dir string, state *archiveState, now time.Time) error {
@@ -379,7 +379,19 @@ func rewriteSegmentWithout(path string, ids map[string]bool) (int, error) {
 // hook. The session key is mandatory: a memory command in one conversation must never rewrite
 // another user's or group's archive.
 func ForgetArchives(sessionKey, query string) (int, error) {
-	if sessionKey == "" || strings.TrimSpace(query) == "" {
+	if strings.TrimSpace(query) == "" {
+		return 0, nil
+	}
+	return removeArchives(sessionKey, false, query)
+}
+
+// PurgeArchives removes every committed record in one explicit local session history deletion.
+func PurgeArchives(sessionKey string) (int, error) {
+	return removeArchives(sessionKey, true, "")
+}
+
+func removeArchives(sessionKey string, all bool, query string) (int, error) {
+	if sessionKey == "" {
 		return 0, nil
 	}
 	dir, err := archiveSessionDir(sessionKey)
@@ -392,6 +404,39 @@ func ForgetArchives(sessionKey, query string) (int, error) {
 		}
 		return 0, err
 	}
+	return removeArchiveDir(dir, all, query, "")
+}
+
+// PurgeProjectArchives removes every committed record assigned to one project across local
+// conversation archives.
+func PurgeProjectArchives(project string) (int, error) {
+	project = strings.TrimSpace(project)
+	if project == "" {
+		return 0, nil
+	}
+	root := archiveRoot(config.C())
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	removed := 0
+	for _, entry := range entries {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		n, err := removeArchiveDir(filepath.Join(root, entry.Name()), false, "", project)
+		if err != nil {
+			return removed, err
+		}
+		removed += n
+	}
+	return removed, nil
+}
+
+func removeArchiveDir(dir string, all bool, query, project string) (int, error) {
 	root := archiveRoot(config.C())
 	globalRelease, err := filelock.Lock(filepath.Join(root, ".cleanup.lock"), archiveLockTimeout)
 	if err != nil {
@@ -414,7 +459,7 @@ func ForgetArchives(sessionKey, query string) (int, error) {
 	records = filterPendingDeletionRecords(dir, records)
 	var matched []Turn
 	for _, r := range records {
-		if normalizedContains(r.User+"\n"+r.Assistant+"\n"+strings.Join(r.Projects, " "), query) {
+		if archiveRecordMatches(r, all, query, project) {
 			matched = append(matched, r)
 		}
 	}
@@ -422,7 +467,7 @@ func ForgetArchives(sessionKey, query string) (int, error) {
 	keptFallback := fallback[:0]
 	fallbackRemoved := 0
 	for _, r := range fallback {
-		if normalizedContains(r.User+"\n"+r.Assistant+"\n"+strings.Join(r.Projects, " "), query) {
+		if archiveRecordMatches(r, all, query, project) {
 			fallbackRemoved++
 			continue
 		}
@@ -467,10 +512,28 @@ func ForgetArchives(sessionKey, query string) (int, error) {
 	if err := saveArchiveState(dir, state); err != nil {
 		return 0, err
 	}
-	if err := completeDeletionIntent(intentPath, intent, "conversation_summary", time.Now()); err != nil {
+	if err := completeDeletionIntent(intentPath, "conversation_summary", time.Now()); err != nil {
 		return 0, err
 	}
 	return removed + fallbackRemoved, nil
+}
+
+func archiveRecordMatches(r Turn, all bool, query, project string) bool {
+	if all {
+		return true
+	}
+	if project != "" {
+		if r.Project != nil && *r.Project == project {
+			return true
+		}
+		for _, value := range r.Projects {
+			if value == project {
+				return true
+			}
+		}
+		return false
+	}
+	return normalizedContains(r.User+"\n"+r.Assistant+"\n"+strings.Join(r.Projects, " "), query)
 }
 
 // StartMaintenance runs the low-frequency archive cleanup and summary-retry loop until ctx is
