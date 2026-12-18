@@ -157,6 +157,13 @@ func buildOne(id, model string, c *config.Config) (agentrt.Runtime, error) {
 		id, model, strings.Join(available, ", "))
 }
 
+// BuildModelRuntime resolves one explicit provider/model without fallback or retry wrapping.
+// Background consumers such as reflection use this to keep their model choice independent from
+// the primary task chain.
+func BuildModelRuntime(provider, model string, c *config.Config) (agentrt.Runtime, error) {
+	return buildOne(strings.TrimSpace(provider), strings.TrimSpace(model), c)
+}
+
 // ModelName returns the configured provider/model pair for logging.
 func ModelName() (string, string) {
 	c := config.C()

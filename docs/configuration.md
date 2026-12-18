@@ -241,3 +241,16 @@ See [`.env.example`](../.env.example) for a copy-ready template.
 | `MEMORY_PROPOSAL_TTL` | Pending proposal validity before it turns `expired` (default `336h`) |
 | `MEMORY_PROPOSAL_RETENTION` | Retention for ended proposal records (default `720h`) |
 | `MEMORY_DIR` | Memory store directory (default `~/.botler-agent/memory/`; never under `DATA_ROOT`) |
+| `MEMORY_REFLECTION_ENABLED` | `=1` enables post-delivery reflection for successfully delivered private IM tasks |
+| `MEMORY_REFLECTION_PROVIDER` | Dedicated reflection provider; both provider and model are required |
+| `MEMORY_REFLECTION_MODEL` | Dedicated reflection model; never falls back to `PI_*` |
+| `MEMORY_REFLECTION_TIMEOUT` | Single reviewer call timeout (default `20s`) |
+| `MEMORY_REFLECTION_MAX_CANDIDATES` | Maximum candidates accepted from one review (default `3`) |
+| `MEMORY_REFLECTION_SESSION_COOLDOWN` | Per-session reflection cooldown (default `10m`) |
+| `MEMORY_REFLECTION_DAILY_BUDGET` | Maximum reviewer calls per day; `0` removes the daily cap while keeping reflection enabled (default `50`) |
+| `MEMORY_REFLECTION_PERIODIC_EVERY` | Sample every N completed eligible tasks; `0` disables periodic sampling |
+| `MEMORY_REFLECTION_NOTIFY` | `=1` sends a count-only notice after new pending proposals are created |
+| `MEMORY_REFLECTION_RESULT_TTL` | In-memory completion wait limit after delivery (default `10m`) |
+| `MEMORY_REFLECTION_RESULT_CACHE_SIZE` | Maximum in-memory delivered completions (default `128`) |
+
+When `MEMORY_REFLECTION_ENABLED=1`, reflection sends a bounded JSON snapshot to the dedicated `MEMORY_REFLECTION_PROVIDER` / `MEMORY_REFLECTION_MODEL`. The snapshot can include `user_text` and `reply_text` (each truncated to at most 4000 runes), an opaque identity reference, project/signal/outcome/task metadata, attachment types, and content-free run outcomes; the serialized snapshot is capped at 8000 characters. It excludes system prompts, injected memory, full tool arguments/results, script stderr, hidden thinking, and conversation archives. The reflection provider may be different from `PI_PROVIDER`, so confirm its privacy and billing terms before enabling.

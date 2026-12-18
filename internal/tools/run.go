@@ -35,6 +35,9 @@ type RunResult struct {
 	Text string
 	// Cwd is the subproject root the script ran in (absent on precondition rejection outside a project).
 	Cwd string
+	// ExitCode is the interpreter exit status when the script actually started. A timeout or
+	// framework stdio-cap failure uses -1.
+	ExitCode int
 	// ErrorKind is `precondition` (never started) or `runtime` (started but non-zero exit).
 	ErrorKind ErrorKind
 }
@@ -116,12 +119,22 @@ func RunScript(script string, args []string) RunResult {
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	runErr := cmd.Run()
+	exitCode := 0
+	if runErr != nil {
+		exitCode = -1
+		var exitErr *exec.ExitError
+		if errors.As(runErr, &exitErr) {
+			exitCode = exitErr.ExitCode()
+		}
+	}
 	// v1's execFileSync throws when a script exceeds the 1MB maxBuffer; the run is then a runtime
 	// failure, not a silent success on truncated output.
 	if stdout.truncated || stderr.truncated {
+		exitCode = -1
 		return RunResult{
 			Text:      "Script failed (stdio maxBuffer exceeded):\n" + strings.TrimSpace(stdout.String()+stderr.String()),
 			Cwd:       cwd,
+			ExitCode:  exitCode,
 			ErrorKind: ErrRuntime,
 		}
 	}
@@ -131,17 +144,18 @@ func RunScript(script string, args []string) RunResult {
 		if strings.TrimSpace(out) == "" {
 			out = "(script ran successfully, no output)"
 		}
-		return RunResult{OK: true, Text: out, Cwd: cwd}
+		return RunResult{OK: true, Text: out, Cwd: cwd, ExitCode: 0}
 	}
 	detail := strings.TrimSpace(stdout.String() + stderr.String())
 	msg := runErr.Error()
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		msg = "timed out after 60s"
+		exitCode = -1
 	}
 	if detail != "" {
-		return RunResult{Text: fmt.Sprintf("Script failed (%s):\n%s", msg, detail), Cwd: cwd, ErrorKind: ErrRuntime}
+		return RunResult{Text: fmt.Sprintf("Script failed (%s):\n%s", msg, detail), Cwd: cwd, ExitCode: exitCode, ErrorKind: ErrRuntime}
 	}
-	return RunResult{Text: "Script failed: " + msg, Cwd: cwd, ErrorKind: ErrRuntime}
+	return RunResult{Text: "Script failed: " + msg, Cwd: cwd, ExitCode: exitCode, ErrorKind: ErrRuntime}
 }
 
 type runTool struct{}
@@ -170,9 +184,19 @@ func (runTool) Execute(_ context.Context, args json.RawMessage) (agentrt.ToolRes
 	if !res.OK && res.ErrorKind == ErrPrecondition {
 		return agentrt.ToolResult{}, errors.New(res.Text)
 	}
+	outcome := "success"
+	if !res.OK {
+		outcome = "failure"
+	}
 	return agentrt.ToolResult{
-		Text:    res.Text,
-		Details: map[string]any{"script": in.Script, "cwd": res.Cwd, "failed": !res.OK},
+		Text: res.Text,
+		Details: map[string]any{
+			"script":    in.Script,
+			"cwd":       res.Cwd,
+			"failed":    !res.OK,
+			"outcome":   outcome,
+			"exit_code": res.ExitCode,
+		},
 	}, nil
 }
 

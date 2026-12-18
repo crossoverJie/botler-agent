@@ -258,10 +258,12 @@ func (m *wechatMonitor) runTask(ctx context.Context, s *session, fromUserID, con
 	}
 
 	client := s.client
+	delivered := false
 	if plain := strings.TrimSpace(MarkdownToPlainText(res.Text)); plain != "" {
 		if err := sendText(ctx, client, fromUserID, plain, contextToken); err != nil {
 			return fmt.Errorf("send text: %w", err)
 		}
+		delivered = true
 	}
 	// Images the agent produced inside a data subproject (already path-checked by the runner), or
 	// remote https URLs it referenced: upload to the WeChat CDN, then send one message each.
@@ -277,6 +279,10 @@ func (m *wechatMonitor) runTask(ctx context.Context, s *session, fromUserID, con
 		if err := sendImageFile(ctx, client, fromUserID, localPath, contextToken); err != nil {
 			return fmt.Errorf("send image: %w", err)
 		}
+		delivered = true
+	}
+	if delivered {
+		res.ConfirmDelivered()
 	}
 	return nil
 }

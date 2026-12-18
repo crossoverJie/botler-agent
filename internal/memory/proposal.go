@@ -53,6 +53,7 @@ const proposalSchemaVersion = 1
 type ProposalProvenance struct {
 	Trust          string `json:"trust"`
 	Source         string `json:"source"`
+	SourceTaskID   string `json:"source_task_id,omitempty"`
 	PrincipalID    string `json:"principal_id,omitempty"`
 	ConversationID string `json:"conversation_id,omitempty"`
 	IsGroup        bool   `json:"is_group,omitempty"`
@@ -512,6 +513,33 @@ func findDuplicatePendingLocked(acc Access, dedupe string, cfg *config.Config) (
 	return nil, nil
 }
 
+func reflectionAddSuppressedLocked(ns Namespace, fp string, cfg *config.Config) bool {
+	for _, dir := range []string{proposalPendingDir(cfg), proposalEndedDir(cfg)} {
+		paths, err := listProposalFiles(dir)
+		if err != nil {
+			continue
+		}
+		for _, path := range paths {
+			p, err := loadProposalFile(path)
+			if err != nil || p.Kind != ProposalKindMemoryChange || p.Target.Namespace == nil ||
+				p.Target.Namespace.Key() != ns.Key() || p.Payload.Operation == nil ||
+				p.Payload.Operation.Action != "add" {
+				continue
+			}
+			if fingerprint(p.Payload.Operation.Content) != fp {
+				continue
+			}
+			// Active pending duplicates suppress another identical candidate across owners. Rejected
+			// and expired records suppress automatic resubmission until retention removes them.
+			if p.State == ProposalPending || p.State == ProposalApplying ||
+				p.State == ProposalRejected || p.State == ProposalExpired {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func validateReason(reason string) (string, error) {
 	r := strings.TrimSpace(reason)
 	if r == "" {
@@ -546,64 +574,102 @@ func buildProposal(acc Access, source ProposalSource, kind ProposalKind, target 
 }
 
 // SubmitMemoryChangeProposal validates a memory change and stores it as a pending proposal. It is
-// an internal API: IM commands, Agent tools and reflection only reach it once Phase 3 wires the
-// first model candidate source.
+// an internal API shared by explicit commands/tools and the post-delivery reflection pipeline.
 func SubmitMemoryChangeProposal(acc Access, source ProposalSource, scope Scope, project *string, op Operation, reason string) (*Proposal, error) {
+	p, _, err := submitMemoryChangeProposal(acc, source, scope, project, op, reason, "")
+	return p, err
+}
+
+// SubmitReflectionMemoryProposal is the reflection-only add entry. It returns created=false when
+// the candidate was already present, matched a tombstone, or duplicated a pending proposal.
+func SubmitReflectionMemoryProposal(acc Access, scope Scope, project *string, content, reason, sourceTaskID string) (*Proposal, bool, error) {
+	content = normalizeTypography(content)
+	return submitMemoryChangeProposal(acc, ProposalSourceReflection, scope, project, Operation{Action: "add", Content: content}, reason, sourceTaskID)
+}
+
+func submitMemoryChangeProposal(acc Access, source ProposalSource, scope Scope, project *string, op Operation, reason, sourceTaskID string) (*Proposal, bool, error) {
 	cfg := config.C()
 	if !acc.Identity.IsComplete() {
-		return nil, errf("identity is incomplete; proposals are denied")
+		return nil, false, errf("identity is incomplete; proposals are denied")
+	}
+	if source == ProposalSourceReflection {
+		ch := strings.ToLower(strings.TrimSpace(acc.Identity.Channel))
+		if acc.Identity.IsGroup || (ch != "telegram" && ch != "wechat") {
+			return nil, false, errf("reflection proposals require a private IM identity")
+		}
 	}
 	ns, err := Resolve(acc, scope, project, cfg)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	tmp := acc
 	tmp.WriteAllowed = true
 	if err := CheckWrite(tmp, ns, cfg); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	reason, err = validateReason(reason)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	resolved, oldFp, err := resolveMemoryOperation(acc, ns, op)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	release, err := lockMemory(cfg)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer release()
 
 	if oldFp != "" {
 		if _, err := verifyMemoryOperation(ns, resolved, oldFp, cfg); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
 	if resolved.Action == "add" {
+		if source == ProposalSourceReflection {
+			doc, _, err := loadDocFile(namespaceFile(ns, cfg), ns)
+			if err != nil {
+				return nil, false, err
+			}
+			fp := fingerprint(resolved.Content)
+			if hasTombstone(doc.Tombstones, fp) {
+				return nil, false, nil
+			}
+			for _, e := range doc.Entries {
+				if fingerprint(e.Content) == fp {
+					return nil, false, nil
+				}
+			}
+			if reflectionAddSuppressedLocked(ns, fp, cfg) {
+				return nil, false, nil
+			}
+		}
 		if err := checkAddAllowed(ns, resolved.Content, cfg); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
 
 	target := ProposalTarget{Type: "memory", Namespace: &ns}
 	payload := ProposalPayload{Operation: &resolved, OldFingerprint: oldFp}
 	probe := buildProposal(acc, source, ProposalKindMemoryChange, target, payload, reason, cfg)
+	if source == ProposalSourceReflection {
+		probe.Provenance.SourceTaskID = strings.TrimSpace(sourceTaskID)
+	}
 	if dup, err := findDuplicatePendingLocked(acc, probe.DedupeKey, cfg); err != nil {
-		return nil, err
+		return nil, false, err
 	} else if dup != nil {
-		return dup, nil
+		return dup, false, nil
 	}
 	if countPendingFor(acc, cfg) >= proposalMaxPending(cfg) {
-		return nil, errf("too many pending proposals (%d); process or reject old proposals first", proposalMaxPending(cfg))
+		return nil, false, errf("too many pending proposals (%d); process or reject old proposals first", proposalMaxPending(cfg))
 	}
 	probe.ID = uniqueProposalID(cfg)
 	if err := saveProposalLocked(probe, cfg); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return probe, nil
+	return probe, true, nil
 }
 
 func uniqueProposalID(cfg *config.Config) string {

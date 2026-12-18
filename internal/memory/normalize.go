@@ -138,6 +138,19 @@ func scanContent(content string) error {
 	return nil
 }
 
+// ValidateCandidateContent runs the same defense-in-depth injection scan used by explicit
+// memory writes. Automatic candidates still require approval; this check only filters obvious
+// prompt-injection payloads before they enter the queue.
+func ValidateCandidateContent(content string) error {
+	return scanContent(content)
+}
+
+// NormalizeCandidateContent applies the existing memory typography and whitespace
+// normalization before a model-derived candidate is compared or queued.
+func NormalizeCandidateContent(content string) string {
+	return normalizeTypography(content)
+}
+
 // runeLen counts characters (not bytes) the same way budgets do.
 func runeLen(s string) int { return len([]rune(s)) }
 

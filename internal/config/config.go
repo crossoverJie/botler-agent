@@ -145,6 +145,18 @@ type Config struct {
 	MemoryProposalMaxPending  int
 	MemoryProposalTTL         time.Duration
 	MemoryProposalRetention   time.Duration
+
+	MemoryReflectionEnabled         bool
+	MemoryReflectionProvider        string
+	MemoryReflectionModel           string
+	MemoryReflectionTimeout         time.Duration
+	MemoryReflectionMaxCandidates   int
+	MemoryReflectionSessionCooldown time.Duration
+	MemoryReflectionDailyBudget     int
+	MemoryReflectionPeriodicEvery   int
+	MemoryReflectionNotify          bool
+	MemoryReflectionResultTTL       time.Duration
+	MemoryReflectionResultCacheSize int
 }
 
 var (
@@ -291,6 +303,18 @@ func Load() *Config {
 		MemoryProposalMaxPending:  envPositiveInt("MEMORY_PROPOSAL_MAX_PENDING", 100),
 		MemoryProposalTTL:         envDurationOr("MEMORY_PROPOSAL_TTL", 336*time.Hour),
 		MemoryProposalRetention:   envDurationOr("MEMORY_PROPOSAL_RETENTION", 720*time.Hour),
+
+		MemoryReflectionEnabled:         os.Getenv("MEMORY_REFLECTION_ENABLED") == "1",
+		MemoryReflectionProvider:        os.Getenv("MEMORY_REFLECTION_PROVIDER"),
+		MemoryReflectionModel:           os.Getenv("MEMORY_REFLECTION_MODEL"),
+		MemoryReflectionTimeout:         envDurationOr("MEMORY_REFLECTION_TIMEOUT", 20*time.Second),
+		MemoryReflectionMaxCandidates:   envPositiveInt("MEMORY_REFLECTION_MAX_CANDIDATES", 3),
+		MemoryReflectionSessionCooldown: envDurationOr("MEMORY_REFLECTION_SESSION_COOLDOWN", 10*time.Minute),
+		MemoryReflectionDailyBudget:     envNonNegativeInt("MEMORY_REFLECTION_DAILY_BUDGET", 50),
+		MemoryReflectionPeriodicEvery:   envNonNegativeInt("MEMORY_REFLECTION_PERIODIC_EVERY", 0),
+		MemoryReflectionNotify:          os.Getenv("MEMORY_REFLECTION_NOTIFY") == "1",
+		MemoryReflectionResultTTL:       envDurationOr("MEMORY_REFLECTION_RESULT_TTL", 10*time.Minute),
+		MemoryReflectionResultCacheSize: envPositiveInt("MEMORY_REFLECTION_RESULT_CACHE_SIZE", 128),
 	}
 	if c.ConversationSummaryKeepTurns >= c.ConversationSummaryTriggerTurns {
 		clamped := c.ConversationSummaryTriggerTurns - 1

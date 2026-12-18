@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/crossoverJie/botler-agent/internal/config"
@@ -440,6 +441,171 @@ func SubmitProjectLessonProposal(project, raw, reason string) (*Proposal, error)
 		return nil, err
 	}
 	return probe, nil
+}
+
+func lessonContainsRule(content, rule string) bool {
+	rule = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(rule), "- "))
+	for _, line := range strings.Split(content, "\n") {
+		line = strings.TrimSpace(line)
+		line = strings.TrimSpace(strings.TrimPrefix(line, "- "))
+		if line != "" && line == rule {
+			return true
+		}
+	}
+	return false
+}
+
+func pendingLessonRuleLocked(project, rule string, cfg *config.Config) (*Proposal, error) {
+	ps, err := pendingProposalsLocked(cfg)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range ps {
+		if p.State != ProposalPending || p.Kind != ProposalKindProjectLesson || p.Target.Project != project {
+			continue
+		}
+		if lessonContainsRule(p.Payload.Content, rule) {
+			return p, nil
+		}
+	}
+	return nil, nil
+}
+
+func lessonLastRule(content string) string {
+	lines := strings.Split(content, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if line == "" {
+			continue
+		}
+		return strings.TrimSpace(strings.TrimPrefix(line, "- "))
+	}
+	return ""
+}
+
+func reflectionLessonRuleSuppressedLocked(project, rule string, cfg *config.Config) bool {
+	now := time.Now().UnixMilli()
+	for _, dir := range []string{proposalPendingDir(cfg), proposalEndedDir(cfg)} {
+		paths, err := listProposalFiles(dir)
+		if err != nil {
+			continue
+		}
+		for _, path := range paths {
+			p, err := loadProposalFile(path)
+			if err != nil || p.Kind != ProposalKindProjectLesson || p.Target.Project != project {
+				continue
+			}
+			if lessonLastRule(p.Payload.Content) != rule {
+				continue
+			}
+			if p.State == ProposalApplying || p.State == ProposalRejected || p.State == ProposalExpired ||
+				(p.State == ProposalPending && p.ExpiresAt <= now) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// SubmitReflectionProjectLessonProposal turns one model-supplied rule into a complete managed
+// Markdown proposal under the memory lock. The model never sees the current file. It only appends
+// "- <rule>" to a normalized snapshot and records the base hash required by Phase 2a approval.
+func SubmitReflectionProjectLessonProposal(acc Access, project, rawRule, reason, sourceTaskID string) (*Proposal, bool, error) {
+	cfg := config.C()
+	project = strings.TrimSpace(project)
+	if !validProjectName(project) {
+		return nil, false, errf("invalid project name %q", project)
+	}
+	if !knownProjects()[project] {
+		return nil, false, errf("unknown project %q (not a first-level directory under DATA_ROOT)", project)
+	}
+	if len(acc.SelectedProjects) > 0 && !containsProject(acc.SelectedProjects, project) {
+		return nil, false, errf("project %q is not among the selected projects for this task", project)
+	}
+	id := acc.Identity
+	ch := strings.ToLower(strings.TrimSpace(id.Channel))
+	if !id.IsComplete() || id.IsGroup || (ch != "telegram" && ch != "wechat") {
+		return nil, false, errf("reflection project lessons require a private IM identity")
+	}
+
+	rule := strings.TrimSpace(rawRule)
+	rule = strings.TrimSpace(strings.TrimPrefix(rule, "- "))
+	if rule == "" {
+		return nil, false, errf("project lesson rule is empty")
+	}
+	normalizedRule, err := normalizeLessonMarkdown(rule)
+	if err != nil {
+		return nil, false, err
+	}
+	rule = strings.TrimSuffix(normalizedRule, "\n")
+	if strings.Contains(rule, "\n") {
+		return nil, false, errf("a reflected project lesson must be one line")
+	}
+	if err := scanLessonContent(rule); err != nil {
+		return nil, false, err
+	}
+	reason, err = validateReason(reason)
+	if err != nil {
+		return nil, false, err
+	}
+	tmp := acc
+	tmp.WriteAllowed = true
+	if err := CheckWrite(tmp, Namespace{Scope: ScopeProject, Project: project}, cfg); err != nil {
+		return nil, false, err
+	}
+
+	release, err := lockMemory(cfg)
+	if err != nil {
+		return nil, false, err
+	}
+	defer release()
+
+	cur, exists, err := readManagedLesson(project, cfg)
+	if err != nil {
+		return nil, false, err
+	}
+	if lessonContainsRule(cur, rule) {
+		return nil, false, nil
+	}
+	if reflectionLessonRuleSuppressedLocked(project, rule, cfg) {
+		return nil, false, nil
+	}
+	candidate, err := composeLesson(cur, "- "+rule+"\n")
+	if err != nil {
+		return nil, false, err
+	}
+	if runeLen(candidate) > lessonMaxChars(cfg) {
+		return nil, false, &BudgetError{Used: runeLen(candidate), Limit: lessonMaxChars(cfg)}
+	}
+	if err := scanLessonContent(candidate); err != nil {
+		return nil, false, err
+	}
+
+	baseHash := lessonBaseHash(exists, cur)
+	target := ProposalTarget{Type: string(ProposalKindProjectLesson), Project: project}
+	payload := ProposalPayload{
+		Content:       candidate,
+		ContentSHA256: sha256Hex(candidate),
+		BaseExists:    exists,
+		BaseSHA256:    baseHash,
+		ContentChars:  runeLen(candidate),
+		ContentBytes:  len(candidate),
+	}
+	probe := buildProposal(acc, ProposalSourceReflection, ProposalKindProjectLesson, target, payload, reason, cfg)
+	probe.Provenance.SourceTaskID = strings.TrimSpace(sourceTaskID)
+	if dup, err := pendingLessonRuleLocked(project, rule, cfg); err != nil {
+		return nil, false, err
+	} else if dup != nil {
+		return dup, false, nil
+	}
+	if countPendingFor(acc, cfg) >= proposalMaxPending(cfg) {
+		return nil, false, errf("too many pending proposals (%d); process or reject old proposals first", proposalMaxPending(cfg))
+	}
+	probe.ID = uniqueProposalID(cfg)
+	if err := saveProposalLocked(probe, cfg); err != nil {
+		return nil, false, err
+	}
+	return probe, true, nil
 }
 
 // ProposeLessonCLI implements `botler memory propose-lesson <project> [--reason <text>]` reading

@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"regexp"
 	"strings"
@@ -49,6 +50,48 @@ type Result struct {
 	// decisions (final assistant reply present, stop reason not error/aborted, no tool-turn cap).
 	ExecutionOK bool
 	StopReason  string
+	// RunObservations contains only structured run-tool outcomes in invocation order. It never
+	// contains script arguments or stderr.
+	RunObservations []RunObservation
+}
+
+// RunObservation is the bounded, content-free signal used by post-delivery reflection.
+type RunObservation struct {
+	ToolCallID string `json:"tool_call_id"`
+	Outcome    string `json:"outcome"` // success | failure
+	ExitCode   int    `json:"exit_code"`
+}
+
+const maxRunObservations = 32
+
+// collectRunObservations reads only the structured details emitted by the run tool. Precondition
+// errors and tool messages without an explicit outcome/exit code are ignored rather than guessed.
+func collectRunObservations(messages []agentrt.Message) []RunObservation {
+	var out []RunObservation
+	for _, msg := range messages {
+		if len(out) >= maxRunObservations {
+			break
+		}
+		if msg.Role != agentrt.RoleTool || msg.ToolName != "run" || msg.IsError || len(msg.Details) == 0 {
+			continue
+		}
+		var details struct {
+			Outcome  string `json:"outcome"`
+			ExitCode *int   `json:"exit_code"`
+		}
+		if err := json.Unmarshal(msg.Details, &details); err != nil || details.ExitCode == nil {
+			continue
+		}
+		if details.Outcome != "success" && details.Outcome != "failure" {
+			continue
+		}
+		out = append(out, RunObservation{
+			ToolCallID: msg.ToolCallID,
+			Outcome:    details.Outcome,
+			ExitCode:   *details.ExitCode,
+		})
+	}
+	return out
 }
 
 var (
@@ -592,6 +635,7 @@ func RunTask(ctx context.Context, userMessage string, lc *LogContext) (result *R
 		ConversationReset:      conversationReset,
 		ExecutionOK:            executionOK,
 		StopReason:             stopReason,
+		RunObservations:        collectRunObservations(messages),
 	}, nil
 }
 

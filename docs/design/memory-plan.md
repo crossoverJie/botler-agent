@@ -55,7 +55,7 @@
 | 第二阶段：项目经验文件自动维护与审批 | ✅ 已实现（PR #23，本机提交入口） | `botler memory propose-lesson <project>` 从 stdin 读取候选 Markdown；规范化、预算、围栏扫描、symlink 校验、版本记录与 `.bak` 备份；批准后整文件原子替换并在下一次路由注入；不注册为 `/memory` 子命令或 Agent 工具 |
 | 第二阶段：M1 对话追加与滚动摘要 | ⬜ 未实现 | 目前仍为最近 N 轮覆盖式窗口；归档、epoch、单飞与失败回退见[第二阶段后半计划](./memory-phase-2b-rolling-summary.md) |
 | 记忆展示客户端 | ⬜ 不在本计划内 | WebUI 不增加记忆页面；后续客户端统一转向 mygo 桌面端，桌面端入口和授权协议另行设计，不由记忆后端实现预设 |
-| 第三阶段：后台反思 / 自动提取 / 审批 | ⬜ 未实现 | 交付后信号、无工具候选调用、框架校验和默认 `pending` 规则见[第三阶段计划](./memory-phase-3-reflection.md) |
+| 第三阶段：后台反思 / 自动提取 / 审批 | ✅ 已实现 | 持久私聊交付成功后才触发；确定性信号、进程内完成缓存、独立无工具 reviewer、持久预算/冷却、严格候选校验和全部 `pending` 入队；见[第三阶段计划](./memory-phase-3-reflection.md) |
 | 后续：M3 SQLite + FTS5 历史检索 | ⬜ 尚未立项 | 先按[验证与实施方案](./memory-phase-m3-history-search.md)验证静态构建、中文短查询和日志导入，通过后再写功能代码；`MEMORY_RECALL_MAX_CHARS` 仍只作预算预留 |
 | 后续：M4 向量检索 | ⬜ 不做（暂缓） | 触发条件不变 |
 | M5 adk-go `memory.Service` 接口 | ⬜ 未采用 | 当前实现沿用自研工具循环；接口仅作未来参考 |

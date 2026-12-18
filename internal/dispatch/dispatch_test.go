@@ -8,14 +8,17 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crossoverJie/botler-agent/internal/agentrt"
 	"github.com/crossoverJie/botler-agent/internal/agentrt/fake"
 	"github.com/crossoverJie/botler-agent/internal/config"
 	"github.com/crossoverJie/botler-agent/internal/conversation"
+	"github.com/crossoverJie/botler-agent/internal/identity"
 	"github.com/crossoverJie/botler-agent/internal/logs"
 	"github.com/crossoverJie/botler-agent/internal/monitor"
 	"github.com/crossoverJie/botler-agent/internal/paths"
+	"github.com/crossoverJie/botler-agent/internal/reflection"
 	"github.com/crossoverJie/botler-agent/internal/runner"
 	"github.com/crossoverJie/botler-agent/internal/tools"
 )
@@ -116,6 +119,102 @@ func TestDispatchGreetingIsRecordedAsUnknownProject(t *testing.T) {
 	// unknown-project (it must not be mistaken for a routed task).
 	if res.Status != logs.StatusUnknownProject {
 		t.Fatalf("unexpected status %q (text %q)", res.Status, res.Text)
+	}
+}
+
+func TestDispatchPreparesReflectionOnlyForEligiblePrivateIMCompletion(t *testing.T) {
+	root := setup(t, 20)
+	cfg := config.C()
+	cfg.MemoryDir = t.TempDir()
+	cfg.MemoryReflectionEnabled = true
+	cfg.MemoryReflectionProvider = "custom"
+	cfg.MemoryReflectionModel = "test-model"
+	cfg.MemoryReflectionResultTTL = 10 * time.Minute
+	cfg.MemoryReflectionResultCacheSize = 8
+	cfg.CustomProviders = []config.CustomProvider{{
+		ID:      "custom",
+		API:     config.APIOpenAICompletions,
+		BaseURL: "http://127.0.0.1:1/v1",
+		APIKey:  "test",
+		Models:  []config.ModelMeta{{ID: "test-model"}},
+	}}
+	runner.SetRuntimeForTest(&fake.Runtime{Steps: []fake.Step{{Text: "fixed"}}})
+
+	id := identity.Identity{Channel: "telegram", ConversationID: "chat-reflection", PrincipalID: "user-1"}
+	res := Dispatch(context.Background(), "不是这样，请改一下", Options{
+		ID:          "reflection:private",
+		Source:      "telegram",
+		ProjectHint: "cook",
+		SessionKey:  id.SessionKey(),
+		Identity:    id,
+	})
+	if res.Status != logs.StatusSuccess || res.Delivery == nil || res.Delivery.Signal != reflection.SignalUserCorrection {
+		t.Fatalf("eligible private completion must produce a reflection token: %+v", res)
+	}
+
+	group := id
+	group.IsGroup = true
+	runner.SetRuntimeForTest(&fake.Runtime{Steps: []fake.Step{{Text: "fixed"}}})
+	res = Dispatch(context.Background(), "不是这样", Options{
+		ID:          "reflection:group",
+		Source:      "telegram",
+		ProjectHint: "cook",
+		SessionKey:  group.SessionKey(),
+		Identity:    group,
+	})
+	if res.Delivery != nil {
+		t.Fatal("group conversations must never produce reflection tokens")
+	}
+
+	res = Dispatch(context.Background(), "不是这样", Options{
+		ID:          "reflection:cli",
+		Source:      "cli",
+		ProjectHint: "cook",
+		Identity:    identity.Identity{Channel: "cli", PrincipalID: "local"},
+	})
+	if res.Delivery != nil {
+		t.Fatal("CLI tasks must never produce reflection tokens")
+	}
+
+	eligibleRun := &runner.Result{
+		ExecutionOK: true,
+		Log:         &logs.TaskLog{Projects: []string{"cook"}},
+	}
+	eligibleOpts := Options{Source: "telegram", Identity: id}
+	if token := prepareReflectionCompletion("reflection:memory-intent", logs.StatusSuccess, "请记住以后先放番茄", eligibleOpts, eligibleRun, nil, "fixed"); token != nil {
+		t.Fatal("explicit memory-intent tasks must not enter reflection")
+	}
+	clearOnly := &runner.Result{
+		ExecutionOK: true,
+		Log: &logs.TaskLog{
+			Projects: []string{"cook"},
+			Tools:    []logs.ToolCallLog{{Name: "clear_conversation_context"}},
+		},
+	}
+	if token := prepareReflectionCompletion("reflection:clear-only", logs.StatusSuccess, "不是这样", eligibleOpts, clearOnly, nil, "fixed"); token != nil {
+		t.Fatal("a clear-context-only request must not enter reflection")
+	}
+
+	if err := os.WriteFile(filepath.Join(root, "cook", "fail.py"), []byte("import sys\nsys.exit(3)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "cook", "ok.py"), []byte("print('ok')\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runner.SetRuntimeForTest(&fake.Runtime{Steps: []fake.Step{
+		{ToolCalls: []agentrt.ToolCall{{ID: "run-1", Name: "run", Arguments: json.RawMessage(`{"script":"cook/fail.py"}`)}}},
+		{ToolCalls: []agentrt.ToolCall{{ID: "run-2", Name: "run", Arguments: json.RawMessage(`{"script":"cook/ok.py"}`)}}},
+		{Text: "recovered"},
+	}})
+	res = Dispatch(context.Background(), "运行脚本完成记录", Options{
+		ID:          "reflection:script-recovered",
+		Source:      "telegram",
+		ProjectHint: "cook",
+		SessionKey:  id.SessionKey(),
+		Identity:    id,
+	})
+	if res.Delivery == nil || res.Delivery.Signal != reflection.SignalRunFailedThenSucceed {
+		t.Fatalf("a failed run followed by a successful run must trigger reflection: %+v", res)
 	}
 }
 

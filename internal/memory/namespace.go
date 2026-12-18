@@ -55,6 +55,18 @@ func canonicalOwner(id identity.Identity, cfg *config.Config) string {
 	return key
 }
 
+// IdentityReference returns an opaque reference derived from the existing private namespace
+// rules. It lets a reflection snapshot identify ownership without exposing channel addresses or
+// principal IDs to the reviewer model.
+func IdentityReference(id identity.Identity, cfg *config.Config) string {
+	empty := ""
+	ns, err := Resolve(Access{Identity: id}, ScopePersonal, &empty, cfg)
+	if err != nil {
+		return ""
+	}
+	return "idref_" + sha256Hex(ns.Key())[:16]
+}
+
 // Resolve maps a requested scope + optional project (nil = omitted, &"" = explicitly no project)
 // onto a Namespace under the access identity, enforcing the tier ownership table.
 func Resolve(acc Access, scope Scope, project *string, cfg *config.Config) (Namespace, error) {

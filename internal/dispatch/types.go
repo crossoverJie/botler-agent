@@ -9,6 +9,7 @@ import (
 	"github.com/crossoverJie/botler-agent/internal/identity"
 	"github.com/crossoverJie/botler-agent/internal/logs"
 	"github.com/crossoverJie/botler-agent/internal/push"
+	"github.com/crossoverJie/botler-agent/internal/reflection"
 )
 
 // DuplicateSentinel is returned as Text when a message is dropped as a duplicate; channels must
@@ -45,6 +46,14 @@ type Result struct {
 	Images []string
 	// Status mirrors the appended TaskLog status (used by the scheduler to decide on retry).
 	Status logs.TaskStatus
+	// Delivery is an opaque, content-free callback token for post-delivery reflection.
+	Delivery *reflection.Delivery
+}
+
+// ConfirmDelivered must be called by a channel only after every part of the reply was sent
+// successfully. Repeated calls are harmless because the in-memory cache removes on first take.
+func (r Result) ConfirmDelivered() {
+	reflection.ConfirmDelivered(r.Delivery)
 }
 
 // ScriptTaskOptions configures a direct scheduled-script run (bypassing the LLM).

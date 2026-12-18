@@ -228,6 +228,7 @@ func (c *Channel) handleUpdate(ctx context.Context, u update) {
 		_ = c.SendMessage(ctx, chatID, processErrorReply)
 		return
 	}
+	reply.ConfirmDelivered()
 	// A successful reply means the channel is reachable — recover from any transient blip.
 	monitor.SetChannelUp("telegram")
 	logf("[tg] Replied to chat=%s", chatID)
