@@ -7,7 +7,7 @@ r5 修正（对照四轮 review）：§8.2 拆分 `usage.*` 通配符（与 `cal
 r4 修正（对照三轮 review）：新增 §2.1.1「启动顺序契约」（Go 无 lazy import，`init`/`--version` 必须在 `paths` 校验之前返回）；修正 pi-ai 图片工具结果的真实形态（独立 `role:"user"` 消息 + 固定前缀 + 条件性假 assistant）；归一化表把 `costUsd` 移回"必须逐字相等并断言 = 0"、拆分 `images` 的 https/本地文件名；统一"照抄 SDK 轮询逻辑"的定性；补行号与错别字。
 r3 修正（对照一轮 review）：成本不是自建项（v1 对 providers.json 单价硬编码 0）；耦合面更正为 1531 行/7722 行；**adk-go 的 model 层发不出 v1 的纯文本工具结果**（新增 §3.3，方案 A/B/C 重排，A 不再声称保真）；补全 v1 的英文错误文案、commit/push 按选中项目收窄、两套图片扩展名白名单、holidays 备份与 saved-listener、指标名精确写法、`preview` 不校验 UI 头等；所有外部库断言 pin 到版本/commit 并新增 §3.8 P0 核对清单。
 范围：`main` @ v0.5.1（commit `c948ab7`）中 **iLink（微信）与 Telegram** 两条渠道的完整功能集，后端由 TypeScript + pi SDK 换成 Go + `adk-go`；配置目录需与现网 `/Users/chenjie/.botler-agent` 完全兼容
-不在本稿范围：飞书（见 §2.6.1）、新功能（记忆仅做方案评估）、多 agent 编排、新渠道
+不在本稿范围：飞书（见 §2.6.1）、新功能（永久记忆另见 [`memory-plan.md`](./memory-plan.md)）、多 agent 编排、新渠道
 
 ---
 
@@ -17,7 +17,7 @@ r3 修正（对照一轮 review）：成本不是自建项（v1 对 providers.js
 2. **微信不需要自己写协议。** `github.com/openilink/openilink-sdk-go` v0.6.0（MIT，无第三方依赖）覆盖 v1 手写的 iLink 协议面：扫码登录、长轮询、context_token、CDN AES-128-ECB、图片/语音/文件、会话过期。`WeClawBot-API` 只是推送示例，能力不足；`openilink-hub` 是它的生产级消费方。**这些 API 名称需在 P0 逐项复核**（见 §3.8）。
 3. **adk-go 有工具循环，但发不出 v1 形态的工具结果（r3 修正）。** 循环在 `llmagent` + `runner` 的 `internal/llminternal/base_flow.go`；而 `openaimodel/internal/completions/request.go` 的 `newToolMessage` 固定为 `json.Marshal(fr.Response)`，而 pi-ai 的 completions 适配器把 toolResult 的文本块拼成**纯文本** `role:"tool"` 内容。所以“自研循环就能保住 v1 工具结果文本形态”不成立：要么接受 JSON 形态（A/B 都需要重测提示词），要么自己写两种 wire protocol（方案 C）。见 §3.3。
 4. **许可链条方向正确，但需要写清范围。** adk-go = Apache-2.0，openilink-sdk-go = MIT，本项目 AGPL-3.0-only，直接依赖兼容；但 adk-go 会带入 `cloud.google.com/go/*`、`genai`、两个官方 SDK 等一大串间接依赖，供应链审计范围应按 `go.sum` 全量看，不能只看三个直接依赖。
-5. **永久记忆：接口是 adk-go 的，实现和策略是自己的。** 但注意：`memory.Service` 与 `preloadmemorytool` **只在 B 方案（runner + session）下能直接接**；A/C 自研循环只能复用它们的注入思路。见 §11。
+5. **永久记忆：接口是 adk-go 的，实现和策略是自己的。** 但注意：`memory.Service` 与 `preloadmemorytool` **只在 B 方案（runner + session）下能直接接**；A/C 自研循环只能复用它们的注入思路。见 [`memory-plan.md`](./memory-plan.md)。
 6. **成本不是自建项（r3 修正）。** v1 确实调用 pi-ai 的 `calculateCost(model.cost, usage)`，但 `providers.ts:22` 给 providers.json 的每个模型硬编码 `cost:{0,0,0,0}` → 现网配置下 `costUsd` **恒为 0**。v3 对等做法就是恒 0；只有走内置 `anthropicProvider()`（没有 providers.json 的全新安装）才有真实价格表。
 7. **工作量**：单人 **28–40 人日（约 5.5–8 周）** 到达 iLink + Telegram 的功能对等（含测试与部署；含 P0 的 stub harness 与工具结果实验）。真正的时间黑洞是 §13 里的三行：工具结果形态（JSON vs 纯文本）、`custom`/`ark` 的 provider 端点、微信协议版本漂移；**不是** §7 的既有缺陷（D-1/D-2 已推迟到飞书期，其余是微项）。
 8. **现网配置已逐文件核对**（`/Users/chenjie/.botler-agent`，采样 2026-11，见 §6.1）。两个兼容点必须提前处理：adk-go 的 `openaimodel` **默认走 Responses API**，必须显式设 `APIChatCompletions`；模型缺 `vision` 字段时必须按“支持图片输入”处理。
@@ -42,7 +42,7 @@ r3 修正（对照一轮 review）：成本不是自建项（v1 对 providers.js
 - 不引入多 agent 编排、子 agent、workflow、A2A 等 adk-go 能力。
 - 不改数据项目协议（`DATA_ROOT` 下的 `AGENTS.md` 仍由数据项目自描述）。
 - **v3.0 不实现飞书**（`src/channels/feishu.ts`，见 §2.6.1）；`FEISHU_*` 配置项保留可解析但不启动，避免现网 `.env` 报错。
-- 本期不实现记忆功能（仅 §11 评估）。
+- 本期不实现记忆功能（评估见 [`memory-plan.md`](./memory-plan.md)）。
 - v3.0 不做监控新特性，只按 §10 的分期方案落地第一期。
 - 允许的少量新增（需在 README/CHANGELOG 登记，不算"新功能"）：`--version` 子命令（镜像 smoke 与运维排查用）、`BOTLER_PPROF`（三期）。
 - 不做 v1/v2 并存的双实现；Go 版本独立成 `v3` 分支，`main` 继续维护。
@@ -276,7 +276,7 @@ POST /api/wechat/pair/cancel
 | stopReason / 错误归一化 | 无 pi 等价物 | **需自建** |
 | 成本（USD） | 只给 `UsageMetadata` 的 token 数 | **恒 0**（见下），不自建单价 |
 | 会话持久化 / 压缩 | `session.Service` / `session/compaction` | 仅 B 方案直接用；v1 不需要 |
-| 长期记忆 | `memory.Service{AddSessionToMemory, SearchMemory}` + 两个记忆工具 | 仅 B 方案能直接接（§11.5） |
+| 长期记忆 | `memory.Service{AddSessionToMemory, SearchMemory}` + 两个记忆工具 | 仅 B 方案能直接接（见 [`memory-plan.md`](./memory-plan.md)） |
 
 **成本这一行要按事实写**：pi-ai 确实有 `calculateCost(model.cost, usage)` 并写进 `usage.cost.total`；但 v1 的 `providers.ts:22` 给 providers.json 的每个模型硬编码 `cost:{input:0,output:0,cacheRead:0,cacheWrite:0}`，所以**现网配置下 `costUsd` 恒为 0**。只有走内置 `anthropicProvider()`（没有 providers.json 的全新安装）时，pi-ai 才有真实价格表。v3 对等做法：恒 0；若以后要支持内置目录，再加价格表。
 
@@ -325,7 +325,7 @@ internal/agentrt
 | 最终回复 | 最后一条 assistant 的 text 块 | 从事件流重建消息序列 | 手里就是消息序列 |
 | usage / stopReason | pi-ai 归一化后给出 | 两者都要自建 | 同一处实现 |
 
-代价：放弃 runner/session/compaction；将来做持久会话要重做（§11 预留注入点只是不锁死，不是已经能用）。
+代价：放弃 runner/session/compaction；将来做持久会话要重做（`memory-plan.md` 里的预留注入点只是不锁死，不是已经能用）。
 
 ### 3.5 B 方案：`llmagent` + `runner`
 
@@ -376,7 +376,7 @@ dispatcher（execute 阶段，有 sessionKey）
 1. 会话 key 固定为 `im`，**Telegram 与微信共享同一份历史**（v1 行为，别“顺手修”成按渠道隔离）。
 2. 历史在 `runTask` 入口就加载，并且**早于**问候短路与路由：路由 prompt 里也要用它（带项目名），否则“上一轮的补充”会被路由到错误项目。
 
-**对“无限上下文”的影响（v3.1+）**：A 方案需要自己写摘要/召回（§11.3 的 M1+M2）；B 方案可直接接 `session/compaction` 或同样的 M1。两者都不影响 v3.0 的对等交付。
+**对“无限上下文”的影响（v3.1+）**：A 方案需要自己写摘要/召回（[`memory-plan.md`](./memory-plan.md) 的 M1+M2）；B 方案可直接接 `session/compaction` 或同样的 M1。两者都不影响 v3.0 的对等交付。
 
 ---
 
@@ -405,7 +405,7 @@ dispatcher（execute 阶段，有 sessionKey）
 | wire protocol（仅 C） | 标准库 `net/http` + `encoding/json`，无第三方依赖 |
 | QR 图 | `github.com/skip2/go-qrcode`（输出 PNG → data URL，对齐 v1 的 `qrcode.toDataURL`） |
 | cron | 不用库，移植 `cron.ts`（语义多且已被测试固定，第三方库行为不一样） |
-| SQLite（记忆阶段二） | `modernc.org/sqlite`（纯 Go，CGO-free） |
+| SQLite（记忆阶段二，见 `memory-plan.md`） | `modernc.org/sqlite`（纯 Go，CGO-free） |
 | 其余 | 标准库（`net/http`、`os/exec`、`encoding/json`、`time` + `time.LoadLocation`） |
 
 ## 4. 微信方案评估（openilink-sdk-go v0.6.0）
@@ -806,69 +806,9 @@ channels{<name>:{up,firstUpAt?,lastUpAt?,lastErrorAt?,lastError?}}
 
 ---
 
-## 11. 永久记忆：方案评估
+## 11. 永久记忆（单独成文）
 
-### 11.1 v1 的现状
-
-- 只有"最近 5 轮用户可见对话"（`conversations/im.json`），**旧轮次被物理覆盖**，不是压缩，是丢弃。
-- 任务之间没有任何共享状态，system prompt 每次重建。
-- 因此"上周说过的事"、"跨项目关联（记账里买了香蕉 → 烹饪里吃掉）"都做不到。
-
-### 11.2 候选方案
-
-| 方案 | 内容 | 成本 | 收益 | 风险 |
-|---|---|---|---|---|
-| **M0** | 保持现状（本期基线） | 0 | 无 | 无 |
-| **M1** | 历史**追加**而非覆盖 + 滚动摘要（LLM 压缩旧轮次为短摘要） | 低：1 张表/文件 + 1 次额外 LLM 调用 | 跨重启连续、长对话不失忆 | 摘要必然有损；需定义"摘要不进 git" |
-| **M2** | 显式事实库：`remember/forget/recall` 工具 + 分层命名空间 | 中：工具 + 存储 + 检索 | 精确、可审计、可删除、跨项目关联 | 依赖模型主动写入；需要写入门槛规则 |
-| **M3** | SQLite + FTS5 全量历史索引，按当前消息检索 top-K | 中：`modernc.org/sqlite`（CGO-free） | 无需向量服务即可做关键词召回，容量大 | 中文分词质量；FTS5 对中文需 `tokenize=unicode61`（效果一般）或 trigram |
-| **M4** | 向量检索（embedding + 暴力余弦或 sqlite-vec） | 高：需 embedding 端点 + 调优 | 语义召回最好 | 自建网关未必有 embedding；sqlite-vec 需 CGO；成本与延迟 |
-| **M5** | 用 adk-go 的 `memory.Service` 做接口，后端实现 M2/M3 | 低（接口只有 2 个方法） | 未来可接 runner/compaction | **只有 B 方案能直接复用 adk-go 的两个记忆工具**；A/C 只能借鉴注入思路。接口很薄，收益主要是"不锁死" |
-
-### 11.3 建议路线
-
-**本期（v3.0）：M0 + 预留注入点。** 只把 `agentrt.Request` 里预留 `MemoryDigest string` 与 `Recall func(query) []Snippet`（均为空），不实现搜索与存储；保证记忆接入不触碰 dispatcher/runner。注意这只是"以后好接"，**不等于**已经能用 adk-go 的 `memory.Service` 或两个记忆工具（那需要 B 方案的 session/工具接口）。
-
-**v3.1：M1 + M2（同时实现 M5 的接口层，便于以后切 B 方案）。**
-
-- 存储放 `BOTLER_CONFIG_DIR/memory/`（**不在 `DATA_ROOT`**，不进 git、不参与校验/提交）。
-- 三层命名空间（沿用 v2 已定稿的模型，原文见 `v2` 分支 `docs/design/rust-rewrite-v2.md` §4.3，实现参照 `crates/botler/src/memory.rs`；与 v1 的一次性 agent 不冲突）：
-  - tier 1 个人会话（默认写入目标）：`(source, conversation_or_principal, project)`
-  - tier 2 项目共享：`(project)`，需显式参数才写
-  - tier 3 用户全局：`(source, principal_id)`，需显式参数 + 提示词约束（仅"用户明确要求记住"或"任务必需的非敏感事实"；健康/关系/精确定位/凭据永不自动写入）
-- 群聊永不读 tier 3，也永不写 tier 3。
-- 注入预算：摘要 + 召回结果合计 ≤ 1500 字符，超出按时间倒序截断，并加显式标记 `[truncated]`。
-- 提供 `/memory list|delete|clear` 与 WebUI 的一个只读页签（可选）。
-- **M3 的 FTS5 需要先确认 `modernc.org/sqlite` 的默认构建是否带 FTS5**（若需要 build tag，会牵动 §9.1 的静态构建）；不确认就先用 M2 的朴素关键词匹配。
-
-**v3.2：M3。** 全量历史入 SQLite，召回走 FTS5；tier 过滤在 SQL 层完成；`modernc.org/sqlite` 保持 CGO-free（静态二进制不受影响）。
-
-**M4 暂不做。** 触发条件：出现"关键词召回明显不够用"的真实抱怨，且用户确认可用的 embedding 端点。
-
-### 11.4 与“每任务新建 Agent”的关系
-
-不需要改架构：记忆在 **prompt 构建时** 读取（摘要 + 召回片段作为独立段落注入），agent 仍然是无状态的一次性实例。这保持了 v1 的核心纪律（"自愈指令必须自包含"），也避免引入 v2 那套会话生命周期、新鲜度指纹、WAL 轮转的复杂度。
-
-### 11.5 adk-go 到底给了什么（核对于 §3.1 所列 pin）
-
-| 能力 | adk-go | 能否直接用 |
-|---|---|---|
-| **接口** | `memory.Service`：`AddSessionToMemory(ctx, session.Session)` + `SearchMemory(ctx, *SearchRequest)` | 可直接实现，只有两个方法 |
-| **内存实现** | `memory.InMemoryService()`：按 `(appName, userID)` 存，从 session events 摄取，关键词打分（非 ASCII 支持子串匹配），最多 10 条 | **不能用于永久记忆**：进程重启即丢，不能按项目/群聊分层，无清理接口 |
-| **云实现** | `memory/vertexai`、`memory/vertexairag` | 需要 GCP/Vertex RAG，与“本地优先”冲突 |
-| **记忆工具** | `tool/loadmemorytool`（模型可调 `load_memory`）+ `tool/preloadmemorytool`（每次请求自动注入到 system instructions，带 `<PAST_CONVERSATIONS>` 包装） | **可复用**（如果走 B 方案或自己实现 `tool.Tool`） |
-| **上下文压缩** | `session/compaction`（滑窗 + LLM 摘要） | 与“长期记忆”是两件事；v1 的 agent 是每任务新建，本期不需要 |
-| **存储/策略** | 无 | **必须自己做**：持久化、三层命名空间、写入门槛、注入预算、删除/审计 |
-
-结论：**接口和两个工具是 adk-go 的，实现和策略是我们的**——而且**只有 B 方案能直接用**：`memory.Service` 吃 `session.Session`，两个记忆工具要求 `agent.Context`/`tool.Tool`。A/C 自研循环只能借鉴 `preloadmemorytool` 的注入思路（往 system instruction 里拼一段带长度上限的文本），检索质量仍取决于我们自己实现的后端。
-
-### 11.6 记忆的隐私与运维红线
-
-1. 记忆文件权限 0600，目录 0700；路径使用不透明 ID（SHA-256），不拼接渠道原始 ID（**v3 新设计**：v1 没有记忆，`wechat/contexts.json` 直接用 userId 做 JSON key 是安全的，因为没有把它拼进文件名）。
-2. 记忆读写在 `BOTLER_CONFIG_DIR`，**不进入** `DATA_ROOT` 的校验与 git 提交。
-3. 必须可删：用户能按 tier/项目/单条清除，且清除后重启不再出现。
-4. 日志里不记录记忆原文（只记 `retained=<id> tier=<n>`）。
-5. 群聊场景默认只读 tier 1(group) + tier 2。
+原 §11 的永久记忆方案评估已抽取为独立文档：[`memory-plan.md`](./memory-plan.md)（现状、候选方案 M0–M5、建议路线、adk-go 能力边界、隐私与运维红线）。本期范围仍为 M0（不实现）；为保持全文交叉引用稳定，后续章节编号保持不变。
 
 ---
 
@@ -889,7 +829,7 @@ channels{<name>:{up,firstUpAt?,lastUpAt?,lastErrorAt?,lastError?}}
 
 合计 **28–40 人日**（约 5.5–8 周），**不含**：飞书配置兼容测试、现网 28MB 日志的基准调优、双实现并存期的 bug 双修（按每周 0.5 天预留）。
 
-后续期（不在 v3.0）：飞书渠道（按 §2.6.1 的修正版契约）、监控二期/三期（§10.2/§10.4）、记忆（§11.3）。
+后续期（不在 v3.0）：飞书渠道（按 §2.6.1 的修正版契约）、监控二期/三期（§10.2/§10.4）、记忆（见 [`memory-plan.md`](./memory-plan.md)）。
 
 ---
 
@@ -923,7 +863,7 @@ channels{<name>:{up,firstUpAt?,lastUpAt?,lastErrorAt?,lastError?}}
 | Q-10 | 源目录 `.env` 回退 | 保留（按可执行文件目录）/ 去掉 | **去掉**（见 §2.1）：二进制没有源目录概念，误读部署目录的文件比少一级回退更危险 |
 | Q-2 | `run` 是否保留 `.js/.mjs` | 保留（镜像装 node）/ 只留 python | **保留** |
 | Q-3 | 监控分期节奏 | 只做一期 / 一期+二期一起 / 按 §10 三期走 | **先一期，二期在看板迁移后做** |
-| Q-4 | 记忆路线 | 本期不做 / M1+M2 / 直接 M3 | **本期不做，v3.1 做 M1+M2** |
+| Q-4 | 记忆路线（详见 [`memory-plan.md`](./memory-plan.md)） | 本期不做 / M1+M2 / 直接 M3 | **本期不做，v3.1 做 M1+M2** |
 | Q-5 | 分支与发布 | `v3` 分支独立发布 / 直接替换 `main` | **`v3` 分支先跑通，再决定是否替换** |
 | Q-6 | WebUI index.html | 原样复用 / 顺手重写 | **原样复用**（零 UI 风险） |
 | Q-7 | 飞书时点 | 永不 / 下一期 / 待定 | **下一期**，实现时按 §2.6.1 的修正版契约 |

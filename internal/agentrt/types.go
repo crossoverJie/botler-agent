@@ -2,9 +2,9 @@
 // per-provider wire clients. Business code (runner / dispatch) only sees this interface, so the
 // loop can be swapped without touching routing, logging or the scheduler.
 //
-// Design decision (docs/design/go-rewrite-adk-go.md §3.3 / Q-1, recorded in
-// docs/design/go-rewrite-status.md): the tool loop is self-implemented (option A) while the wire
-// protocol comes from adk-go — `openaimodel` with APIChatCompletions and `anthropicmodel`.
+// Design decision (docs/design/go-rewrite-adk-go.md §3.3 / Q-1): the tool loop is
+// self-implemented (option A) while the wire protocol comes from adk-go — `openaimodel` with
+// APIChatCompletions and `anthropicmodel`.
 // adk-go always JSON-encodes a tool response ({"result": "..."}), so the model does not see v1's
 // plain-text tool message; that is deviation D-1, not an implementation detail.
 package agentrt
