@@ -45,12 +45,14 @@
 | 阶段 / 能力 | 状态 | 说明 |
 |---|---|---|
 | 第 0 步：身份与会话隔离 | ✅ 已实现 | `identity.Identity` 全链路透传；按 `(channel, conversation)` 隔离最近对话（Telegram 私聊/群聊分开、WeChat 按发送者、CLI/scheduler 不读写 IM 会话）；Telegram 解析 `chat.type`/`from.ID`（缺失类型按群聊失败关闭）；旧 `im.json` 隔离为 `legacy-im.json`；跨进程 `flock` 与原子写 |
-| 第一阶段：M2-lite 显式记忆 CRUD | ✅ 已实现 | `personal/project/global` 命名空间与归属/权限校验；单 `memory` 工具批量 `add/patch/remove/list/read`（稳定 `id+version`、归一化 `oldText`、批量原子校验）；字符预算与超限策略；墓碑；注入模式扫描；原子写/备份/损坏保护/全局 `flock`；任务级暂存与按 `ExecutionOK`+校验提交；`self-heal` 禁用记忆工具；启动清理崩溃遗留 pending |
+| 第一阶段：M2-lite 显式记忆 CRUD | ✅ 已实现 | `personal/project/global` 命名空间与归属/权限校验；单 `memory` 工具批量 `add/patch/remove/list/read`（稳定 `id+version`、归一化 `oldText`、批量原子校验）；字符预算与超限策略；墓碑；注入模式扫描；原子写/备份/损坏保护/全局 `flock`；任务级暂存与按 `ExecutionOK`+校验提交；`self-heal` 禁用记忆工具；启动清理崩溃遗留 pending；内存错误使用类型化错误（`ErrorSummary`），`forget --match` 部分失败时报告已删除条目/namespace 数 |
 | 第一阶段：`/memory` 命令与 CLI | ✅ 已实现 | `/memory add / list / read / delete / forget --yes / --match / clear` 前置确定性拦截；`botler memory ...` 复用同一命令层 |
-| 第一阶段：注入、路由与输出清理 | ✅ 已实现 | 确定性记忆意图分类；纯记忆请求在单项目短路前走 `__memory__`；混合任务暴露可写记忆工具；普通任务只读；带图不吞；Phase 2 注入 `<memory-context>` / `<project-lessons>`，路由阶段注入小型 global 摘要；护栏说明；回复剥离复述围栏；tool-cap 不泄露记忆内容 |
+| 第一阶段：注入、路由与输出清理 | ✅ 已实现 | 确定性记忆意图分类；纯记忆请求在单项目短路前走 `__memory__`；混合任务暴露可写记忆工具；普通任务只读；带图不吞；执行阶段注入 `<memory-context>` / `<project-lessons>`，路由阶段注入小型 global 摘要；护栏说明；回复剥离复述围栏；tool-cap 不泄露记忆内容 |
+| 第一阶段：项目经验文件注入 | ✅ 已实现 | 读取 `memory/projects/<project>.md`，在选中项目时以 `<project-lessons>` 注入，受 `PROJECT_LESSONS_MAX_CHARS` 预算限制；文件自动维护/审批写入见第二阶段（未实现） |
 | 第一阶段：日志边界与 Git 反馈 | ✅ 已实现 | TaskLog 脱敏注入块与 `memory` 工具载荷；`/memory` 命令最小日志；`MEMORY_STRICT_LOG=1` 最小日志与渠道正文抑制；`ExecutionOK`/`StopReason` 审计字段；`CommitIfChangedResults` Git 失败追加回复警告 |
 | 第一阶段：`/memory pending / approve / reject` | ⚠️ 占位 | 命令可调用但当前无待审批队列，返回“当前没有待审批的记忆提案”；真实审批流属第三阶段 |
-| 第二阶段：项目经验文件 | ⚠️ 部分 | 已支持手工放置 `memory/projects/<project>.md` 并在选中项目时注入；自动维护/审批写入未实现 |
+| 第 0 步：旧 `im.json` 手工导入 | ⬜ 未实现 | 旧共享文件仅隔离为 `legacy-im.json` 只读保留，不自动归属、不注入；尚无用户确认后的导入命令或界面 |
+| 第二阶段：项目经验文件自动维护与审批 | ⬜ 未实现 | 当前仅支持手工放置项目经验文件；自动生成、更新与审批写入流程未实现 |
 | 第二阶段：M1 对话追加与滚动摘要 | ⬜ 未实现 | 目前仍为最近 N 轮覆盖式窗口；摘要/归档/epoch、与 `clear_conversation_context` 的联动均未实现 |
 | 第二阶段：WebUI 记忆管理 | ⬜ 未实现（默认关闭） | 未新增记忆 API/页面，保持 WebUI 记忆入口关闭 |
 | 第三阶段：后台反思 / 自动提取 / 审批 | ⬜ 未实现 | 触发信号、独立受限调用、默认 `pending`、审批/拒绝流程与 `write_approval` 均未实现 |
