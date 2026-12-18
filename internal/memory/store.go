@@ -61,6 +61,24 @@ func IsBudgetError(err error) bool {
 	return errors.As(err, &b)
 }
 
+// TombstoneError reports a semantic refusal to resurrect a deleted fact.
+type TombstoneError struct{ Msg string }
+
+func (e *TombstoneError) Error() string { return e.Msg }
+
+// StoreReadError reports that an existing memory file could not be read. Unlike ErrCorrupt, the
+// content is not known to be invalid (transient I/O or permission failure).
+type StoreReadError struct {
+	Path string
+	Err  error
+}
+
+func (e *StoreReadError) Error() string {
+	return fmt.Sprintf("%s: cannot read %s (%v); refusing to overwrite (backup: %s.bak)", ErrCorrupt, e.Path, e.Err, e.Path)
+}
+
+func (e *StoreReadError) Unwrap() error { return e.Err }
+
 // ErrorSummary returns a metadata-only description of a memory error (never entry content), for
 // dispatch stderr logging and user corrections.
 func ErrorSummary(err error) string {
@@ -70,6 +88,10 @@ func ErrorSummary(err error) string {
 	switch {
 	case IsBudgetError(err):
 		return "memory budget exceeded"
+	case errors.As(err, new(*StoreReadError)):
+		return "memory store corrupt or unreadable"
+	case errors.As(err, new(*TombstoneError)):
+		return "content matches a deleted memory tombstone"
 	case errors.Is(err, ErrCorrupt):
 		return "memory store corrupt or unreadable"
 	}
@@ -266,7 +288,7 @@ func loadDocFile(path string, ns Namespace) (*doc, bool, error) {
 		if os.IsNotExist(err) {
 			return &doc{Namespace: ns, Entries: []Entry{}}, false, nil
 		}
-		return nil, false, fmt.Errorf("%w: cannot read %s (%v); refusing to overwrite (backup: %s.bak)", ErrCorrupt, path, err, path)
+		return nil, false, &StoreReadError{Path: path, Err: err}
 	}
 	d, err := decodeDoc(raw, path)
 	if err != nil {
@@ -299,7 +321,14 @@ func lockMemory(cfg *config.Config) (func(), error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	return filelock.Lock(filepath.Join(dir, ".lock"), lockTimeout)
+	release, err := filelock.Lock(filepath.Join(dir, ".lock"), lockTimeout)
+	if err != nil {
+		return nil, err
+	}
+	// Any write/approval path first resolves stale applying proposals so a crashed approval can
+	// never leave the queue split between intent and target.
+	recoverAllApplyingLocked(cfg)
+	return release, nil
 }
 
 func withDocLock(ns Namespace, cfg *config.Config, fn func(d *doc, path string) (bool, error)) error {
@@ -334,7 +363,7 @@ func readDoc(ns Namespace, cfg *config.Config) (*doc, error) {
 		if os.IsNotExist(err) {
 			return &doc{Namespace: ns, Entries: []Entry{}}, nil
 		}
-		return nil, fmt.Errorf("%w: cannot access %s (%v)", ErrCorrupt, path, err)
+		return nil, &StoreReadError{Path: path, Err: err}
 	}
 	release, err := lockMemory(cfg)
 	if err != nil {
@@ -1157,7 +1186,7 @@ func listDocs(cfg *config.Config) ([]*doc, error) {
 		path := filepath.Join(dir, name)
 		raw, err := os.ReadFile(path)
 		if err != nil {
-			return nil, fmt.Errorf("%w: cannot read %s (%v)", ErrCorrupt, path, err)
+			return nil, &StoreReadError{Path: path, Err: err}
 		}
 		d, err := decodeDoc(raw, path)
 		if err != nil {
@@ -1226,6 +1255,7 @@ func deleteByIDLocked(acc Access, id string, cfg *config.Config) (Entry, error) 
 			if err := saveDocFile(path, cur); err != nil {
 				return Entry{}, err
 			}
+			purgePendingProposalsLocked(cfg, ns.Key(), e.ID, "")
 			return e, nil
 		}
 		return Entry{}, &EntryNotFoundError{Msg: fmt.Sprintf("memory entry %q not found", id)}
@@ -1257,6 +1287,7 @@ func ForgetByID(acc Access, id string) (Entry, error) {
 		return Entry{}, err
 	}
 	purgePendingLocked(cfg, id, "")
+	purgeAllProposalsLocked(cfg, e.Namespace, id, e.Content)
 	return e, nil
 }
 
@@ -1307,6 +1338,7 @@ func ForgetMatch(acc Access, query string) (int, error) {
 		matched = append(matched, matchDoc{path: namespaceFile(d.Namespace, cfg), doc: d})
 	}
 	var removedIDs []string
+	removedByNS := map[string][]string{}
 	savedNamespaces := 0
 	for _, m := range matched {
 		kept := m.doc.Entries[:0]
@@ -1322,22 +1354,36 @@ func ForgetMatch(acc Access, query string) (int, error) {
 		m.doc.Entries = kept
 		if err := forgetMatchSaveDoc(m.path, m.doc); err != nil {
 			// Earlier namespaces are already persisted; report the partial progress so the user can
-			// check with /memory list, and still purge pending refs for what was removed.
+			// check with /memory list. Only purge proposals for namespaces that actually lost
+			// entries (the failing namespace's deletions were not saved).
 			purgePendingLocked(cfg, "", query)
-			for _, id := range removedIDs {
-				purgePendingLocked(cfg, id, "")
-			}
+			purgeForgottenProposalsLocked(cfg, removedByNS, query)
 			return total, fmt.Errorf("forget --match partially failed after removing %d entries from %d namespace(s): %w", total, savedNamespaces, err)
 		}
 		savedNamespaces++
 		total += len(docRemovedIDs)
 		removedIDs = append(removedIDs, docRemovedIDs...)
+		removedByNS[m.doc.Namespace.Key()] = append(removedByNS[m.doc.Namespace.Key()], docRemovedIDs...)
 	}
 	purgePendingLocked(cfg, "", query)
 	for _, id := range removedIDs {
 		purgePendingLocked(cfg, id, "")
 	}
+	purgeForgottenProposalsLocked(cfg, removedByNS, query)
 	return total, nil
+}
+
+// purgeForgottenProposalsLocked removes pending and ended proposals for entries that were
+// actually removed by forget. Callers must hold the memory lock.
+func purgeForgottenProposalsLocked(cfg *config.Config, removedByNS map[string][]string, query string) {
+	for nsKey, ids := range removedByNS {
+		for _, id := range ids {
+			purgeAllProposalsLocked(cfg, nsKey, id, "")
+		}
+		if query != "" {
+			purgeAllProposalsLocked(cfg, nsKey, "", query)
+		}
+	}
 }
 
 // ClearNamespace removes every entry in the resolved namespace and tombstones each content.
@@ -1373,6 +1419,7 @@ func ClearNamespace(acc Access, scope Scope, project *string) (int, error) {
 	if err := saveDocFile(path, cur); err != nil {
 		return 0, err
 	}
+	purgePendingProposalsLocked(cfg, ns.Key(), "", "")
 	return count, nil
 }
 

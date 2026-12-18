@@ -35,16 +35,17 @@ func ParseScope(s string) (Scope, error) {
 
 // Entry is one independent memory fact.
 type Entry struct {
-	ID         string `json:"id"`
-	Version    int    `json:"version"`
-	Scope      Scope  `json:"scope"`
-	Namespace  string `json:"namespace"`
-	Project    string `json:"project,omitempty"`
-	Content    string `json:"content"`
-	Provenance string `json:"provenance"`
-	Trust      string `json:"trust"`
-	CreatedAt  int64  `json:"createdAt"`
-	UpdatedAt  int64  `json:"updatedAt"`
+	ID                string `json:"id"`
+	Version           int    `json:"version"`
+	Scope             Scope  `json:"scope"`
+	Namespace         string `json:"namespace"`
+	Project           string `json:"project,omitempty"`
+	Content           string `json:"content"`
+	Provenance        string `json:"provenance"`
+	Trust             string `json:"trust"`
+	CreatedAt         int64  `json:"createdAt"`
+	UpdatedAt         int64  `json:"updatedAt"`
+	AppliedProposalID string `json:"applied_proposal_id,omitempty"`
 }
 
 // Tombstone records a deleted fact fingerprint so automatic extraction cannot resurrect it.
@@ -52,6 +53,7 @@ type Tombstone struct {
 	Fingerprint string `json:"fingerprint"`
 	ID          string `json:"id,omitempty"`
 	DeletedAt   int64  `json:"deletedAt"`
+	ProposalID  string `json:"proposal_id,omitempty"`
 }
 
 // Operation is one action inside a memory tool batch.

@@ -310,6 +310,33 @@ func TestDispatchMemoryCommandIsDeterministicAndMinimalLogged(t *testing.T) {
 	}
 }
 
+func TestDispatchProposalCommandsDoNotLogCandidateContent(t *testing.T) {
+	setupMemory(t, 20)
+	rt := &fake.Runtime{Steps: []fake.Step{{Text: "should not be called"}}}
+	runner.SetRuntimeForTest(rt)
+	id := tgID()
+	p, err := memory.SubmitProjectLessonProposal("cook", "候选经验秘密内容\n", "敏感理由")
+	if err != nil {
+		t.Fatalf("submit lesson: %v", err)
+	}
+	for _, msg := range []string{"/memory pending", "/memory show " + p.ID} {
+		res := Dispatch(context.Background(), msg, Options{Source: "telegram", Identity: id, ID: "tg:prop:" + p.ID + msg})
+		if res.Status != logs.StatusSuccess {
+			t.Fatalf("%s failed: %+v", msg, res)
+		}
+		log := lastTaskLog(t)
+		raw, _ := json.Marshal(log)
+		for _, secret := range []string{"候选经验秘密内容", "敏感理由"} {
+			if strings.Contains(string(raw), secret) {
+				t.Fatalf("%s task log leaked %q: %s", msg, secret, raw)
+			}
+		}
+	}
+	if rt.CallCount() != 0 {
+		t.Fatalf("proposal commands must not call the model, calls=%d", rt.CallCount())
+	}
+}
+
 func TestDispatchStrictLogRedactsMemoryIntentTask(t *testing.T) {
 	setupMemory(t, 20)
 	config.C().MemoryStrictLog = true

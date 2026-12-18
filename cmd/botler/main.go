@@ -73,9 +73,22 @@ func main() {
 	} else if removed > 0 {
 		fmt.Fprintf(os.Stderr, "[main] discarded %d stale pending memory file(s)\n", removed)
 	}
+	// Sweep expired proposals and old ended records (metadata only).
+	if _, err := memory.CleanupProposals(config.C()); err != nil {
+		fmt.Fprintf(os.Stderr, "[main] proposal cleanup failed: %v\n", err)
+	}
 
 	// CLI management: `botler memory ...` uses the same command layer as /memory in chat.
 	if len(args) > 0 && args[0] == "memory" {
+		if len(args) > 1 && args[1] == "propose-lesson" {
+			p, err := memory.ProposeLessonCLI(args[2:], os.Stdin)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "❌ "+err.Error())
+				os.Exit(1)
+			}
+			fmt.Println("已创建提案 " + p.ID + "（project: " + p.Target.Project + "）")
+			return
+		}
 		cmd := memory.CommandPrefix
 		if len(args) > 1 {
 			cmd += " " + strings.Join(args[1:], " ")

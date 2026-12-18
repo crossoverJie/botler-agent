@@ -1,8 +1,6 @@
 package memory
 
 import (
-	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -248,18 +246,14 @@ func BuildProjectLessonsBlock(projects []string, cfg *config.Config) string {
 	used := 0
 	truncated := false
 	for _, proj := range projects {
-		if proj == "__memory__" || proj == "__scheduler__" || proj == "" {
+		if !validProjectName(proj) {
 			continue
 		}
-		if !safeProjectNameRe.MatchString(proj) || proj == "." || proj == ".." {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(memoryDir(cfg), "projects", proj+".md"))
+		text, exists, err := readManagedLesson(proj, cfg)
 		if err != nil {
 			continue
 		}
-		text := strings.TrimSpace(string(raw))
-		if text == "" {
+		if !exists || strings.TrimSpace(text) == "" {
 			continue
 		}
 		remaining := maxChars - used
