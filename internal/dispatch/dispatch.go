@@ -13,7 +13,6 @@ import (
 	"github.com/crossoverJie/botler-agent/internal/agentrt"
 	"github.com/crossoverJie/botler-agent/internal/config"
 	"github.com/crossoverJie/botler-agent/internal/conversation"
-	"github.com/crossoverJie/botler-agent/internal/history"
 	"github.com/crossoverJie/botler-agent/internal/identity"
 	"github.com/crossoverJie/botler-agent/internal/logs"
 	"github.com/crossoverJie/botler-agent/internal/memory"
@@ -127,18 +126,12 @@ func appendVisibleTurn(sessionKey, message string, result *runner.Result, status
 	if assistant == "" {
 		return
 	}
-	access := "private"
-	if id.IsGroup {
-		access = "group"
-	}
 	err := conversation.AppendTurnAtEpoch(sessionKey, conversation.Turn{
-		TS:            result.Log.StartedAt,
-		Project:       result.Log.Project,
-		Projects:      result.Log.Projects,
-		User:          message,
-		Assistant:     assistant,
-		HistoryRef:    history.SessionRef(sessionKey),
-		HistoryAccess: access,
+		TS:        result.Log.StartedAt,
+		Project:   result.Log.Project,
+		Projects:  result.Log.Projects,
+		User:      message,
+		Assistant: assistant,
 	}, config.C().ConversationContextTurns, result.ConversationEpoch)
 	if err != nil {
 		if !errors.Is(err, conversation.ErrEpochChanged) {

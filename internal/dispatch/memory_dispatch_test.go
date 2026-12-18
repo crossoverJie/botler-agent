@@ -371,18 +371,13 @@ func TestDispatchSessionIsolationByIdentity(t *testing.T) {
 	runner.SetRuntimeForTest(&fake.Runtime{Steps: []fake.Step{{Text: "ok"}}})
 	dm1 := identity.Identity{Channel: "telegram", ConversationID: "1", PrincipalID: "7"}
 	dm2 := identity.Identity{Channel: "telegram", ConversationID: "2", PrincipalID: "8"}
-	group := identity.Identity{Channel: "telegram", ConversationID: "1", PrincipalID: "7", IsGroup: true}
 	Dispatch(context.Background(), "first", Options{Source: "telegram", Identity: dm1, ID: "iso:1"})
 	Dispatch(context.Background(), "second", Options{Source: "telegram", Identity: dm2, ID: "iso:2"})
-	Dispatch(context.Background(), "group", Options{Source: "telegram", Identity: group, ID: "iso:3"})
 	if turns := conversation.LoadRecentTurns("telegram:dm:1", 5); len(turns) != 1 || turns[0].User != "first" {
 		t.Fatalf("dm1 history = %+v", turns)
 	}
 	if turns := conversation.LoadRecentTurns("telegram:dm:2", 5); len(turns) != 1 || turns[0].User != "second" {
 		t.Fatalf("dm2 history = %+v", turns)
-	}
-	if turns := conversation.LoadRecentTurns("telegram:group:1", 5); len(turns) != 1 || turns[0].User != "group" {
-		t.Fatalf("group history = %+v", turns)
 	}
 }
 
@@ -531,25 +526,6 @@ func TestDispatchRoutingLLMMemoryCandidateAndRouteBlockRedaction(t *testing.T) {
 	entries, _ := memory.Query(accFor(id), memory.ToolArgs{Scope: "global", Operations: []memory.Operation{{Action: "list"}}})
 	if len(entries.Entries) != 2 {
 		t.Fatalf("__memory__ route chosen by LLM should commit write: %+v", entries.Entries)
-	}
-}
-
-func TestDispatchGroupChatMemoryIsReadOnlyByDefault(t *testing.T) {
-	setupMemory(t, 20)
-	group := identity.Identity{Channel: "telegram", ConversationID: "-100", PrincipalID: "7", IsGroup: true}
-	rt := &fake.Runtime{Steps: []fake.Step{
-		{ToolCalls: []agentrt.ToolCall{{ID: "c1", Name: "memory",
-			Arguments: json.RawMessage(`{"scope":"personal","project":"","operations":[{"action":"add","content":"group fact"}]}`)}}},
-		{Text: "无法保存"},
-	}}
-	runner.SetRuntimeForTest(rt)
-	res := Dispatch(context.Background(), "记住群里的规则", Options{Source: "telegram", Identity: group, ID: "tg:group-mem"})
-	if res.Status != logs.StatusSuccess {
-		t.Fatalf("unexpected result: %+v", res)
-	}
-	entries, _ := memory.Query(accFor(group), memory.ToolArgs{Scope: "personal", Project: strP(""), Operations: []memory.Operation{{Action: "list"}}})
-	if len(entries.Entries) != 0 {
-		t.Fatalf("group memory write must be denied by default: %+v", entries.Entries)
 	}
 }
 

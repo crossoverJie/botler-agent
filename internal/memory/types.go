@@ -88,7 +88,7 @@ type Access struct {
 type Namespace struct {
 	Scope   Scope  `json:"scope"`
 	Channel string `json:"channel,omitempty"`
-	Subject string `json:"subject,omitempty"` // tier 1: private principal / group conversation id
+	Subject string `json:"subject,omitempty"` // tier 1: channel principal id
 	Project string `json:"project,omitempty"`
 	Owner   string `json:"owner,omitempty"` // tier 3 canonical owner
 }
@@ -107,7 +107,7 @@ func (n Namespace) Key() string {
 
 // Readable reports whether the access identity owns (or may read) this namespace. It is an
 // ownership check, not just a scope check: private user B must never see user A's personal/global
-// entries, and a group must never touch another group's or a private chat's personal entries.
+// entries owned by another channel or principal.
 func Readable(acc Access, ns Namespace, cfg *config.Config) bool {
 	if !acc.Identity.IsComplete() {
 		return false
@@ -125,9 +125,6 @@ func Readable(acc Access, ns Namespace, cfg *config.Config) bool {
 		if ch == "scheduler" {
 			return false
 		}
-		if (ch == "telegram" || ch == "wechat") && acc.Identity.IsGroup {
-			return false
-		}
 		if ch != "telegram" && ch != "wechat" && ch != "cli" {
 			return false
 		}
@@ -138,9 +135,6 @@ func Readable(acc Access, ns Namespace, cfg *config.Config) bool {
 			return false
 		}
 		subject := strings.TrimSpace(acc.Identity.PrincipalID)
-		if (ch == "telegram" || ch == "wechat") && acc.Identity.IsGroup {
-			subject = strings.TrimSpace(acc.Identity.ConversationID)
-		}
 		return subject != "" && ns.Channel == ch && ns.Subject == subject
 	default:
 		return false

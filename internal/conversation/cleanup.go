@@ -377,7 +377,7 @@ func rewriteSegmentWithout(path string, ids map[string]bool) (int, error) {
 // ForgetArchives removes matching source records from the caller's conversation archive and
 // invalidates any summary referencing them. M2 tombstones are written by the caller before this
 // hook. The session key is mandatory: a memory command in one conversation must never rewrite
-// another user's or group's archive.
+// another conversation's archive.
 func ForgetArchives(sessionKey, query string) (int, error) {
 	if strings.TrimSpace(query) == "" {
 		return 0, nil

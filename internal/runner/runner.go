@@ -502,10 +502,14 @@ func RunTask(ctx context.Context, userMessage string, lc *LogContext) (result *R
 		}
 		systemPrompt += "\n\n" + prompt.MemoryInstructions()
 	}
-	historyToolExposed := lctx.Phase == logs.PhaseExecute && identity.SessionKey() != "" &&
-		config.C().HistorySearchEnabled && !isMemoryRoute && len(realSelected) > 0
+	historyToolExposed := lctx.Phase == logs.PhaseExecute && config.C().HistorySearchEnabled && !isMemoryRoute
 	recallCfg := config.C()
-	if historyToolExposed && recallCfg.HistoryAutoRecall {
+	recallProject := ""
+	if len(realSelected) == 1 {
+		recallProject = realSelected[0]
+	}
+	if historyToolExposed && recallCfg.HistoryAutoRecall && lctx.Source != "scheduler" &&
+		strings.TrimSpace(userMessage) != "" {
 		budget := recallCfg.MemoryInjectMaxChars -
 			utf8.RuneCountInString(recentTurnsBlock) -
 			utf8.RuneCountInString(lessonsBlock) -
@@ -517,9 +521,7 @@ func RunTask(ctx context.Context, userMessage string, lc *LogContext) (result *R
 			budget = maxHistoryRecallChars
 		}
 		if budget > 0 {
-			block := historysearch.BuildRecallBlock(ctx, historysearch.Access{
-				Identity: identity, SelectedProjects: realSelected,
-			}, recallCfg, userMessage, budget)
+			block := historysearch.BuildRecallBlock(ctx, recallCfg, userMessage, recallProject, budget)
 			if block != "" {
 				systemPrompt += "\n\n" + block
 			}

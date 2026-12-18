@@ -18,8 +18,6 @@ type Identity struct {
 	ConversationID string
 	// PrincipalID is the sender id (Telegram from.ID / WeChat fromUserID / "local" for CLI).
 	PrincipalID string
-	// IsGroup is true for non-private Telegram chats; missing chat type fails closed as group.
-	IsGroup bool
 }
 
 var safeComponentRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
@@ -45,11 +43,7 @@ func (i Identity) SessionKey() string {
 		if strings.TrimSpace(i.ConversationID) == "" {
 			return ""
 		}
-		kind := "dm"
-		if i.IsGroup {
-			kind = "group"
-		}
-		return ch + ":" + kind + ":" + safeComponent(strings.TrimSpace(i.ConversationID))
+		return ch + ":dm:" + safeComponent(strings.TrimSpace(i.ConversationID))
 	default:
 		return ""
 	}

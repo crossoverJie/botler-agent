@@ -193,6 +193,10 @@ func (c *Channel) handleUpdate(ctx context.Context, u update) {
 		logf("[tg] Ignored non-text / no-chat message")
 		return
 	}
+	if chatType != "private" {
+		logf("[tg] Ignored non-private chat: chat=%s type=%s", chatID, firstNonEmpty(chatType, "(missing)"))
+		return
+	}
 	if !allowlist.Allowed(c.allowFrom, []string{fromID, username, chatID}) {
 		logf("[tg] Ignoring sender outside allowlist: from=%s chat=%s", firstNonEmpty(fromID, username, "(unknown)"), chatID)
 		return
@@ -202,12 +206,10 @@ func (c *Channel) handleUpdate(ctx context.Context, u update) {
 	// Remember this address so push delivery can fall back to Telegram.
 	push.RecordContact(push.SourceTelegram, chatID)
 
-	// Missing chat.type fails closed as a group (read-only memory, no tier 3).
 	id := identity.Identity{
 		Channel:        "telegram",
 		ConversationID: chatID,
 		PrincipalID:    fromID,
-		IsGroup:        chatType != "private",
 	}
 
 	// A panic in the dispatch chain must not kill the long-poll loop (same guard as the WeChat monitor).

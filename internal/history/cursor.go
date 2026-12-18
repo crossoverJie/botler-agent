@@ -14,10 +14,10 @@ type cursorPayload struct {
 	Version   int    `json:"v"`
 	Action    string `json:"a"`
 	QueryHash string `json:"q"`
-	ScopeHash string `json:"s"`
 	Project   string `json:"p,omitempty"`
 	From      *int64 `json:"f,omitempty"`
 	To        *int64 `json:"t,omitempty"`
+	Limit     int    `json:"l"`
 	LastTime  int64  `json:"lt"`
 	LastID    string `json:"li"`
 }
@@ -31,18 +31,16 @@ func hashStrings(values ...string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func cursorBinding(action, query string, filter scopeFilter, args Args) (string, string) {
-	scopes := append([]string(nil), filter.unrestricted...)
-	scopeHash := hashStrings(scopes...)
-	if filter.anonymous {
-		scopeHash = hashStrings(scopeHash, scopeAnonymous)
-	}
-	queryHash := hashStrings(action, strings.TrimSpace(query))
-	return queryHash, scopeHash
+func normalizeQuery(raw string) string {
+	return strings.ToLower(strings.Join(strings.Fields(strings.TrimSpace(raw)), " "))
+}
+
+func cursorBinding(action, query string) string {
+	return hashStrings(strings.ToLower(strings.TrimSpace(action)), normalizeQuery(query))
 }
 
 func encodeCursor(key []byte, payload cursorPayload) (string, error) {
-	payload.Version = 1
+	payload.Version = 2
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return "", err
@@ -51,7 +49,7 @@ func encodeCursor(key []byte, payload cursorPayload) (string, error) {
 		return "", errors.New("history cursor is too large")
 	}
 	mac := hmac.New(sha256.New, key)
-	_, _ = mac.Write([]byte("botler-history-cursor-v1\x00"))
+	_, _ = mac.Write([]byte("botler-history-cursor-v2\x00"))
 	_, _ = mac.Write(body)
 	token := body
 	token = append(token, '.')
@@ -73,7 +71,7 @@ func decodeCursor(key []byte, raw string, expected cursorPayload) (cursorPayload
 		return cursorPayload{}, errors.New("invalid history cursor")
 	}
 	mac := hmac.New(sha256.New, key)
-	_, _ = mac.Write([]byte("botler-history-cursor-v1\x00"))
+	_, _ = mac.Write([]byte("botler-history-cursor-v2\x00"))
 	_, _ = mac.Write([]byte(parts[0]))
 	if !hmac.Equal(signature, mac.Sum(nil)) {
 		return cursorPayload{}, errors.New("history cursor signature is invalid")
@@ -82,11 +80,11 @@ func decodeCursor(key []byte, raw string, expected cursorPayload) (cursorPayload
 	if err := json.Unmarshal([]byte(parts[0]), &payload); err != nil {
 		return cursorPayload{}, errors.New("invalid history cursor")
 	}
-	if payload.Version != 1 || payload.Action != expected.Action ||
-		payload.QueryHash != expected.QueryHash || payload.ScopeHash != expected.ScopeHash ||
-		payload.Project != expected.Project || !sameTime(payload.From, expected.From) ||
-		!sameTime(payload.To, expected.To) || payload.LastID == "" {
-		return cursorPayload{}, errors.New("history cursor does not match this query or permission scope")
+	if payload.Version != 2 || payload.Action != expected.Action ||
+		payload.QueryHash != expected.QueryHash || payload.Project != expected.Project ||
+		!sameTime(payload.From, expected.From) || !sameTime(payload.To, expected.To) ||
+		payload.Limit != expected.Limit || payload.LastID == "" {
+		return cursorPayload{}, errors.New("history cursor does not match this query")
 	}
 	return payload, nil
 }

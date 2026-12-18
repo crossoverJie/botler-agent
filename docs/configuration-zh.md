@@ -108,8 +108,8 @@
   - **出站图片**：仅微信渠道会发送回复中引用的图片（`![](...)`，须位于 `DATA_ROOT` 允许路径内）；其他渠道会自动剥离图片 Markdown 仅发文本。
 - **IM 渠道公共特性**：
   - **问候短路**：纯问候消息（如 `你好` / `hi`）跳过路由 LLM 调用，零成本返回中文欢迎语并列出当前可用子项目。
-  - **最近对话记忆与重置**：每个 IM 会话拥有隔离的最近可见对话窗口（`CONVERSATION_CONTEXT_TURNS`，默认 `5` 轮）：Telegram 私聊与群聊、WeChat 不同发送者之间不共享历史；旧的共享 `conversations/im.json` 会隔离为 `legacy-im.json`。当用户明确要求开启新任务或重置上下文时，模型会调用 `clear_conversation_context` 清空当前会话。
-  - **长期记忆（第一阶段）**：`/memory ...` 命令在路由/LLM 之前被确定性拦截；明确记忆请求会路由到虚拟项目 `__memory__`，混合任务则暴露暂存的 `memory` 工具。写入先暂存，任务成功后才提交；群聊默认只读且永不读写 tier 3。
+  - **最近对话记忆与重置**：每个私聊 IM 会话拥有隔离的最近可见对话窗口（`CONVERSATION_CONTEXT_TURNS`，默认 `5` 轮）：不同的 Telegram 对话和 WeChat 发送者之间不共享窗口；旧的共享 `conversations/im.json` 会隔离为 `legacy-im.json`。当用户明确要求开启新任务或重置上下文时，模型会调用 `clear_conversation_context` 清空当前会话。Telegram 非私聊消息会在渠道入口直接忽略。
+  - **长期记忆（第一阶段）**：`/memory ...` 命令在路由/LLM 之前被确定性拦截；明确记忆请求会路由到虚拟项目 `__memory__`，混合任务则暴露暂存的 `memory` 工具。写入先暂存，任务成功后才提交。
 
 ---
 
@@ -234,7 +234,6 @@
 | `MEMORY_ROUTE_GLOBAL_MAX_CHARS` | 路由阶段全局摘要上限（默认 `300`） |
 | `MEMORY_RECALL_MAX_CHARS` | 摘要和最近轮次之后，自动历史召回可用的最大字符预算（默认 `500`） |
 | `PROJECT_LESSONS_MAX_CHARS` | 项目经验文件注入预算（默认 `800`） |
-| `MEMORY_GROUP_WRITE` | `=1` 允许群聊中显式写入个人（tier 1 群聊）记忆（默认只读） |
 | `MEMORY_PRINCIPAL_ALIASES` | 跨渠道 owner 别名，逗号分隔 `channel:principal=owner` |
 | `MEMORY_STRICT_LOG` | `=1` 时记忆意图任务只记最小日志，并在渠道日志中抑制消息正文 |
 | `MEMORY_PROPOSAL_MAX_PENDING` | 每个可管理范围保留的最大待审提案数（默认 `100`） |
@@ -258,21 +257,22 @@
 | `HISTORY_MAX_DB_BYTES` | 数据库加 WAL/SHM 超过该大小时停止新增索引（默认 `536870912`） |
 | `HISTORY_BOUNDED_LIKE_LIMIT` | 单汉字和非 CJK 一至两字符退化路径的候选上限；大于 `10000` 会被压到上限 |
 | `HISTORY_RECALL_MAX_RESULTS` | 自动召回最多注入的记录数（硬上限 `3`，默认 `3`） |
-| `TASK_LOG_RETENTION` | 可选的源任务日志自动清理与匿名导入保留期（默认 `0`；未配置时拒绝导入） |
+| `TASK_LOG_RETENTION` | 源任务日志及其已导入历史副本的保留期（默认 `0`：源日志和导入副本都不自动过期） |
 
 开启 `MEMORY_REFLECTION_ENABLED=1` 后，反思会把有界 JSON 快照发送给专用的 `MEMORY_REFLECTION_PROVIDER` / `MEMORY_REFLECTION_MODEL`。快照可能包含 `user_text` 和 `reply_text`（各自最多截断到 4000 rune）、不透明身份引用、项目/触发信号/结果/任务元数据、附件类型以及不含正文的运行结果；序列化后的快照上限为 8000 字符。快照不包含系统提示词、注入记忆、完整工具参数/结果、脚本 stderr、隐藏思考或会话归档。反思 provider 可以与 `PI_PROVIDER` 不同，开启前请确认其隐私与计费条款。
 
-M3 历史索引是位于 `<BOTLER_CONFIG_DIR>/memory/history.sqlite` 的可重建副本；会话归档、M2 文件和任务日志仍是来源。数据库只保存由本机密钥 HMAC 派生的不透明作用域标识，不保存原始渠道会话 key 或 principal。设置 `HISTORY_SEARCH_ENABLED=1` 后会向执行阶段暴露只读 `history` 工具。`HISTORY_AUTO_RECALL` 默认关闭，只在项目确定后的执行提示词阶段注入最多三条原始记录，不参与路由。渠道工具不会同步扫描索引：新归档轮次在下一次 `HISTORY_INDEX_INTERVAL` 维护后可见，每次结果都会返回 `index_lag_ms`。
+历史索引是位于 `<BOTLER_CONFIG_DIR>/memory/history.sqlite` 的可重建全局副本；会话归档、M2 文件和任务日志仍是来源。Telegram、WeChat、CLI 和定时任务共用这一份单用户索引，不按发送者分区。数据库只保存一个随机 HMAC key，用于校验不透明分页游标。设置 `HISTORY_SEARCH_ENABLED=1` 后会向执行阶段暴露只读 `history` 工具。`HISTORY_AUTO_RECALL` 默认关闭，只在项目确定后的执行提示词阶段注入最多三条原始记录，不参与路由。渠道工具不会同步扫描索引：新归档轮次在下一次 `HISTORY_INDEX_INTERVAL` 维护后可见，每次结果都会返回 `index_lag_ms`。
 
 本机管理命令：
 
 ```bash
 botler history import --dry-run <file-or-directory>
 botler history import <file-or-directory>
-botler history search --anonymous [--project NAME] <query>
+botler history search [--project NAME] <query>
 botler history status
 botler history rebuild
-botler history delete (--anonymous|--session KEY|--project NAME) --yes
+botler history delete (--session KEY|--project NAME) --yes
+botler history reanchor-source <import-root> --yes
 ```
 
-只有在 `TASK_LOG_RETENTION` 明确规定源任务日志清理时间后才允许匿名导入。导入记录只能通过本机 CLI 显式加 `--anonymous` 查看；普通 IM 搜索、群聊、scheduler 任务和自动召回都不能读取。
+任务日志会显式导入同一份全局索引，可从所有支持的渠道检索。`TASK_LOG_RETENTION=0` 表示源日志和导入副本都不自动过期；正保留期会对两者应用同一截止时间。渠道 allowlist 中所有仍被允许发送消息的人都会共享这份历史。Telegram 非私聊消息会在进入 dispatch 前被拒绝。`history reanchor-source` 需要显式确认，并校验所有仍应存在的已跟踪源文件后，才接受导入根目录文件系统标识的变化。

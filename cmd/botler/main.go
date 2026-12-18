@@ -141,10 +141,11 @@ func main() {
 	}
 
 	if positional != "" {
-		if cfg.TaskLogRetention > 0 {
+		historyManaged := cfg.HistorySearchEnabled || history.Exists(cfg)
+		if cfg.TaskLogRetention > 0 && !historyManaged {
 			logs.CleanupExpired(time.Now(), cfg.TaskLogRetention)
 		}
-		if history.Exists(cfg) || cfg.HistorySearchEnabled {
+		if historyManaged {
 			if status := history.Maintain(ctx, cfg); status.LastError != "" {
 				fmt.Fprintln(os.Stderr, "[history] maintenance failed: "+status.LastError)
 			}
@@ -157,10 +158,11 @@ func main() {
 			summaryModel, _ = runner.NewConversationSummarizer()
 		}
 		conversation.StartMaintenance(ctx, summaryModel)
-		if cfg.TaskLogRetention > 0 {
+		historyManaged := cfg.HistorySearchEnabled || history.Exists(cfg)
+		if cfg.TaskLogRetention > 0 && !historyManaged {
 			go logs.StartRetentionMaintenance(ctx, cfg)
 		}
-		if history.Exists(cfg) || cfg.HistorySearchEnabled {
+		if historyManaged {
 			go history.StartMaintenance(ctx, cfg, func(format string, values ...any) {
 				fmt.Fprintf(os.Stderr, format+"\n", values...)
 			})
@@ -230,7 +232,7 @@ func main() {
 
 func runHistoryCLI(ctx context.Context, cfg *config.Config, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: botler history {import|search|status|rebuild|delete}")
+		return fmt.Errorf("usage: botler history {import|search|status|rebuild|delete|reanchor-source}")
 	}
 	switch args[0] {
 	case "import":
@@ -264,28 +266,18 @@ func runHistoryCLI(ctx context.Context, cfg *config.Config, args []string) error
 		}
 		_ = history.Maintain(ctx, cfg)
 		fs := flag.NewFlagSet("history search", flag.ContinueOnError)
-		project := fs.String("project", "", "optional allowed project")
-		anonymous := fs.Bool("anonymous", false, "explicitly include imported_anonymous records")
+		project := fs.String("project", "", "optional project filter")
 		limit := fs.Int("limit", 10, "result count (max 10)")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
-		if !*anonymous {
-			return fmt.Errorf("local history search currently requires --anonymous; use the channel history tool for conversation history")
-		}
 		query := strings.TrimSpace(strings.Join(fs.Args(), " "))
 		if query == "" {
-			return fmt.Errorf("usage: botler history search --anonymous [--project NAME] <query>")
+			return fmt.Errorf("usage: botler history search [--project NAME] <query>")
 		}
-		var projects []string
-		if strings.TrimSpace(*project) != "" {
-			projects = []string{strings.TrimSpace(*project)}
-		}
-		result, err := history.Query(ctx, history.Access{
-			Identity:         identity.Identity{Channel: "cli", PrincipalID: "local"},
-			SelectedProjects: projects,
-			AnonymousImport:  *anonymous,
-		}, cfg, history.Args{Action: history.ActionSearch, Query: query, Project: *project, Limit: *limit})
+		result, err := history.Query(ctx, cfg, history.Args{
+			Action: history.ActionSearch, Query: query, Project: *project, Limit: *limit,
+		})
 		if err != nil {
 			return err
 		}
@@ -305,9 +297,30 @@ func runHistoryCLI(ctx context.Context, cfg *config.Config, args []string) error
 		}
 		fmt.Println("History index rebuilt from current sources.")
 		return nil
+	case "reanchor-source":
+		confirmed := false
+		target := ""
+		for _, arg := range args[1:] {
+			switch {
+			case arg == "--yes":
+				confirmed = true
+			case target == "" && !strings.HasPrefix(arg, "-"):
+				target = arg
+			default:
+				return fmt.Errorf("usage: botler history reanchor-source <import-root> --yes")
+			}
+		}
+		if !confirmed || target == "" {
+			return fmt.Errorf("usage: botler history reanchor-source <import-root> --yes")
+		}
+		count, err := history.ReanchorSource(cfg, target)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Reanchored %d imported source(s) under %s.\n", count, target)
+		return nil
 	case "delete":
 		fs := flag.NewFlagSet("history delete", flag.ContinueOnError)
-		anonymous := fs.Bool("anonymous", false, "delete the complete imported_anonymous scope")
 		sessionKey := fs.String("session", "", "delete one local session's archived and indexed history")
 		project := fs.String("project", "", "delete one project's archived and imported history")
 		yes := fs.Bool("yes", false, "confirm the irreversible history deletion")
@@ -315,9 +328,6 @@ func runHistoryCLI(ctx context.Context, cfg *config.Config, args []string) error
 			return err
 		}
 		selected := 0
-		if *anonymous {
-			selected++
-		}
 		if strings.TrimSpace(*sessionKey) != "" {
 			selected++
 		}
@@ -325,13 +335,11 @@ func runHistoryCLI(ctx context.Context, cfg *config.Config, args []string) error
 			selected++
 		}
 		if !*yes || selected != 1 {
-			return fmt.Errorf("usage: botler history delete (--anonymous|--session KEY|--project NAME) --yes")
+			return fmt.Errorf("usage: botler history delete (--session KEY|--project NAME) --yes")
 		}
 		var count int
 		var err error
-		if *anonymous {
-			count, err = history.DeleteAnonymous(ctx, cfg)
-		} else if strings.TrimSpace(*project) != "" {
+		if strings.TrimSpace(*project) != "" {
 			count, err = history.DeleteProjectHistory(ctx, cfg, strings.TrimSpace(*project))
 		} else {
 			count, err = history.DeleteSessionHistory(ctx, cfg, strings.TrimSpace(*sessionKey))
@@ -339,9 +347,7 @@ func runHistoryCLI(ctx context.Context, cfg *config.Config, args []string) error
 		if err != nil {
 			return err
 		}
-		if *anonymous {
-			fmt.Printf("Deleted %d imported history record(s) and cleared their import tracking. Original task logs remain an independent source. OS snapshots, WAL remnants, backups, and data already sent to model providers may still retain bytes.\n", count)
-		} else if strings.TrimSpace(*project) != "" {
+		if strings.TrimSpace(*project) != "" {
 			fmt.Printf("Deleted %d history record(s) for project %s from conversation archives and the derived index; original task logs remain independent. OS snapshots, WAL remnants, backups, and data already sent to model providers may still retain bytes.\n", count, strings.TrimSpace(*project))
 		} else {
 			fmt.Printf("Deleted %d history record(s) from the session archive and derived index. OS snapshots, WAL remnants, backups, and data already sent to model providers may still retain bytes.\n", count)

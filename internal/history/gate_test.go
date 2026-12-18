@@ -35,10 +35,8 @@ func TestSearchGateCorpus(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	key, _ := ensureKey(cfg)
-	scope := ConversationScope(key, SessionRef("telegram:dm:42"), false, "notes")
 	seed := time.Now().Add(-24 * time.Hour).UnixMilli()
-	if err := seedGateCorpus(db, scope, rows, seed); err != nil {
+	if err := seedGateCorpus(db, rows, seed); err != nil {
 		t.Fatal(err)
 	}
 	queries := []gateQuery{
@@ -50,12 +48,11 @@ func TestSearchGateCorpus(t *testing.T) {
 		{name: "trigram-symbol", text: "C++"},
 		{name: "short-like", text: "C+"},
 	}
-	acc := privateAccess()
 	for _, query := range queries {
 		durations := make([]time.Duration, 0, 50)
 		for i := 0; i < 50; i++ {
 			started := time.Now()
-			got, err := Query(context.Background(), acc, cfg, Args{Action: ActionSearch, Query: query.text})
+			got, err := Query(context.Background(), cfg, Args{Action: ActionSearch, Query: query.text})
 			durations = append(durations, time.Since(started))
 			if err != nil {
 				t.Fatalf("%s: %v", query.name, err)
@@ -90,16 +87,16 @@ func TestSearchGateCorpus(t *testing.T) {
 	t.Logf("records=%d bigrams=%d unigrams=%d db_bytes=%d", records, bigrams, unigrams, st.Size())
 }
 
-func seedGateCorpus(db *DB, scope string, rows int, started int64) error {
+func seedGateCorpus(db *DB, rows int, started int64) error {
 	tx, err := db.sql.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	insertRecord, err := tx.Prepare(`INSERT INTO history_records
-		(id, source_type, source_record_id, source_ref, batch_id, scope_id, project, content_hash,
-		 created_at, epoch, seq, text, original_chars, imported_anonymous, indexed_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0,?)`)
+		(id, source_type, source_record_id, source_ref, batch_id, project, content_hash,
+		 created_at, epoch, seq, text, original_chars, indexed_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		return err
 	}
@@ -125,7 +122,7 @@ func seedGateCorpus(db *DB, scope string, rows int, started int64) error {
 	put := func(id, text string, seq int) error {
 		sum := sha256.Sum256([]byte(text))
 		if _, err := insertRecord.Exec(
-			id, SourceConversationArchive, id, "gate-source", "", scope, "notes",
+			id, SourceConversationArchive, id, "gate-source", "", "notes",
 			hex.EncodeToString(sum[:]), started+int64(seq), 1, seq, text,
 			len([]rune(text)), started,
 		); err != nil {

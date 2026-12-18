@@ -315,12 +315,9 @@ func TestReflectionDisabledOrMissingModelCopiesNoText(t *testing.T) {
 	}
 }
 
-func TestReflectionExcludesGroupSchedulerAndCLI(t *testing.T) {
+func TestReflectionExcludesSchedulerAndCLI(t *testing.T) {
 	cfg, _ := serviceTestConfig(t)
 	s := testService(time.Now, &fakeReviewer{})
-	group := testInput("group")
-	group.Identity.IsGroup = true
-	group.SessionKey = group.Identity.SessionKey()
 	scheduler := testInput("scheduler")
 	scheduler.Source = "scheduler"
 	scheduler.Identity = identity.Identity{Channel: "scheduler", PrincipalID: "scheduler", ConversationID: "scheduler"}
@@ -329,7 +326,7 @@ func TestReflectionExcludesGroupSchedulerAndCLI(t *testing.T) {
 	cli.Source = "cli"
 	cli.Identity = identity.Identity{Channel: "cli", PrincipalID: "local"}
 	cli.SessionKey = ""
-	for _, input := range []RecordInput{group, scheduler, cli} {
+	for _, input := range []RecordInput{scheduler, cli} {
 		if got := recordCompletion(s, input, cfg); got != nil {
 			t.Fatalf("excluded source must not be cached: %+v", input)
 		}

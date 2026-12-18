@@ -843,16 +843,16 @@ func TestArchiveSessionsStayIsolated(t *testing.T) {
 	if err := AppendTurn("telegram:dm:a", Turn{TS: 1, User: "private-a", Assistant: "answer-a"}, 5); err != nil {
 		t.Fatal(err)
 	}
-	if err := AppendTurn("telegram:group:a", Turn{TS: 1, User: "group-a", Assistant: "answer-b"}, 5); err != nil {
+	if err := AppendTurn("telegram:dm:b", Turn{TS: 1, User: "second-a", Assistant: "answer-b"}, 5); err != nil {
 		t.Fatal(err)
 	}
 	a := LoadSnapshot("telegram:dm:a", 5)
-	b := LoadSnapshot("telegram:group:a", 5)
+	b := LoadSnapshot("telegram:dm:b", 5)
 	if len(a.Recent) != 1 || a.Recent[0].User != "private-a" {
 		t.Fatalf("private archive contaminated: %+v", a)
 	}
-	if len(b.Recent) != 1 || b.Recent[0].User != "group-a" {
-		t.Fatalf("group archive contaminated: %+v", b)
+	if len(b.Recent) != 1 || b.Recent[0].User != "second-a" {
+		t.Fatalf("second archive contaminated: %+v", b)
 	}
 }
 

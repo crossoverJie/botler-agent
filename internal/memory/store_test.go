@@ -179,23 +179,8 @@ func TestNamespacesAreIsolatedByIdentity(t *testing.T) {
 	}
 }
 
-func TestGroupWriteDeniedAndSchedulerRestricted(t *testing.T) {
+func TestSchedulerRestricted(t *testing.T) {
 	setupMemoryConfig(t)
-	cfg := config.C()
-	group := Access{Identity: identity.Identity{Channel: "telegram", ConversationID: "-100", PrincipalID: "7", IsGroup: true}, WriteAllowed: true}
-	if _, err := ApplyDirect(group, ToolArgs{Scope: "personal", Operations: []Operation{{Action: "add", Content: "group fact"}}}); err == nil {
-		t.Fatal("group write must be denied by default")
-	}
-	if _, err := ApplyDirect(group, ToolArgs{Scope: "global", Operations: []Operation{{Action: "add", Content: "x"}}}); err == nil {
-		t.Fatal("group global must be denied")
-	}
-	cfg.MemoryGroupWrite = true
-	if _, err := ApplyDirect(group, ToolArgs{Scope: "personal", Operations: []Operation{{Action: "add", Content: "group fact"}}}); err != nil {
-		t.Fatalf("group personal write with flag: %v", err)
-	}
-	if _, err := ApplyDirect(group, ToolArgs{Scope: "project", Project: strp("cook"), Operations: []Operation{{Action: "add", Content: "x"}}}); err == nil {
-		t.Fatal("group project write must be denied")
-	}
 	sched := Access{Identity: identity.Identity{Channel: "scheduler"}, WriteAllowed: true}
 	if _, err := ApplyDirect(sched, ToolArgs{Scope: "project", Project: strp("cook"), Operations: []Operation{{Action: "add", Content: "sched fact"}}}); err != nil {
 		t.Fatalf("scheduler project write: %v", err)
@@ -400,11 +385,6 @@ func TestDeleteForgetAndClear(t *testing.T) {
 	if len(l.Entries) != 0 {
 		t.Fatalf("clear left entries: %+v", l.Entries)
 	}
-	// cross-scope read by id is denied for group global
-	group := Access{Identity: identity.Identity{Channel: "telegram", ConversationID: "g", PrincipalID: "1", IsGroup: true}}
-	if Readable(group, Namespace{Scope: ScopeGlobal, Owner: "owner"}, config.C()) {
-		t.Fatal("group must not read global")
-	}
 }
 
 func TestCrossPrincipalCommandIsolation(t *testing.T) {
@@ -454,56 +434,6 @@ func TestCrossPrincipalCommandIsolation(t *testing.T) {
 	}
 	if _, err := ReadByID(a, "mem_nonexistent"); err == nil {
 		t.Fatal("missing entry should error")
-	}
-}
-
-func TestGroupCannotTouchOtherGroupsPersonal(t *testing.T) {
-	setupMemoryConfig(t)
-	cfg := config.C()
-	cfg.MemoryGroupWrite = true
-	g1 := Access{Identity: identity.Identity{Channel: "telegram", ConversationID: "g1", PrincipalID: "7", IsGroup: true}, WriteAllowed: true}
-	g2 := Access{Identity: identity.Identity{Channel: "telegram", ConversationID: "g2", PrincipalID: "7", IsGroup: true}, WriteAllowed: true}
-	res, err := ApplyDirect(g1, ToolArgs{Scope: "personal", Project: strp(""), Operations: []Operation{{Action: "add", Content: "g1-only fact"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ReadByID(g2, res.IDs[0]); err == nil {
-		t.Fatal("group g2 must not read g1 personal entry")
-	}
-	if n, err := ForgetMatch(g2, "g1-only"); err != nil || n != 0 {
-		t.Fatalf("g2 forget match = %d err=%v, want 0", n, err)
-	}
-	if got, err := ReadByID(g1, res.IDs[0]); err != nil || got.Content != "g1-only fact" {
-		t.Fatalf("g1 entry was touched: %+v err=%v", got, err)
-	}
-	// g2 can still read its own personal namespace (empty).
-	if _, err := ApplyDirect(g2, ToolArgs{Scope: "personal", Project: strp(""), Operations: []Operation{{Action: "add", Content: "g2 fact"}}}); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestForgetMatchChecksPermissionsBeforeDeletingAnything(t *testing.T) {
-	setupMemoryConfig(t)
-	cfg := config.C()
-	cfg.MemoryGroupWrite = true
-	group := Access{Identity: identity.Identity{Channel: "telegram", ConversationID: "g1", PrincipalID: "7", IsGroup: true}, WriteAllowed: true}
-	// Group personal entry (writable with flag) matching "shared-token".
-	if _, err := ApplyDirect(group, ToolArgs{Scope: "personal", Project: strp(""), Operations: []Operation{{Action: "add", Content: "group shared-token"}}}); err != nil {
-		t.Fatal(err)
-	}
-	// Project tier 2 entry (group cannot write) also matching "shared-token".
-	owner := privateAccess()
-	if _, err := ApplyDirect(owner, ToolArgs{Scope: "project", Project: strp("cook"), Operations: []Operation{{Action: "add", Content: "project shared-token"}}}); err != nil {
-		t.Fatal(err)
-	}
-	cfg.MemoryGroupWrite = true // personal writable, project still not writable for group
-	if n, err := ForgetMatch(group, "shared-token"); err == nil {
-		t.Fatalf("forget must fail when a matching namespace is not writable, got n=%d", n)
-	}
-	// The writable personal entry must not have been partially deleted.
-	entries, err := Query(group, ToolArgs{Scope: "personal", Project: strp(""), Operations: []Operation{{Action: "list"}}})
-	if err != nil || len(entries.Entries) != 1 || entries.Entries[0].Content != "group shared-token" {
-		t.Fatalf("partial deletion left %+v err=%v", entries.Entries, err)
 	}
 }
 
@@ -617,20 +547,6 @@ func TestCleanupStalePendingAndNoReadLitter(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(cfg.MemoryDir, ".lock")); err != nil {
 		t.Fatalf("memory-wide lock file missing: %v", err)
-	}
-}
-
-func TestGroupEntryTrustTracksProvenance(t *testing.T) {
-	setupMemoryConfig(t)
-	cfg := config.C()
-	cfg.MemoryGroupWrite = true
-	group := Access{Identity: identity.Identity{Channel: "telegram", ConversationID: "g", PrincipalID: "7", IsGroup: true}, WriteAllowed: true}
-	if _, err := ApplyDirect(group, ToolArgs{Scope: "personal", Project: strp(""), Operations: []Operation{{Action: "add", Content: "group fact"}}}); err != nil {
-		t.Fatal(err)
-	}
-	entries, _ := Query(group, ToolArgs{Scope: "personal", Project: strp(""), Operations: []Operation{{Action: "list"}}})
-	if len(entries.Entries) != 1 || entries.Entries[0].Provenance != "group_member" || entries.Entries[0].Trust != "group_member" {
-		t.Fatalf("group provenance/trust wrong: %+v", entries.Entries)
 	}
 }
 

@@ -70,7 +70,7 @@ func TestHandleUpdateDispatchesWithDedupIDAndRecipient(t *testing.T) {
 	if got.SessionKey != "telegram:dm:42" {
 		t.Fatalf("sessionKey = %q", got.SessionKey)
 	}
-	if got.Identity.Channel != "telegram" || got.Identity.ConversationID != "42" || got.Identity.PrincipalID != "7" || got.Identity.IsGroup {
+	if got.Identity.Channel != "telegram" || got.Identity.ConversationID != "42" || got.Identity.PrincipalID != "7" {
 		t.Fatalf("identity = %+v", got.Identity)
 	}
 	if got.Recipient == nil || got.Recipient.Source != push.SourceTelegram || got.Recipient.UserID != "42" {
@@ -390,15 +390,15 @@ func testMessageJSON(chatID, messageID int64, text string) []byte {
 	))
 }
 
-func TestGroupMessageUsesGroupIdentityAndMissingTypeFailsClosed(t *testing.T) {
+func TestNonPrivateAndMissingChatTypeNeverEnterDispatch(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"ok":true,"result":{}}`))
 	}))
 	defer srv.Close()
 	ch := newTestChannel(t, srv.URL, "")
-	var got dispatch.Options
+	called := 0
 	ch.dispatchFn = func(_ context.Context, _ string, opts dispatch.Options) dispatch.Result {
-		got = opts
+		called++
 		return dispatch.Result{Text: "ok"}
 	}
 	ch.handleUpdate(context.Background(), update{Message: &message{
@@ -413,10 +413,6 @@ func TestGroupMessageUsesGroupIdentityAndMissingTypeFailsClosed(t *testing.T) {
 			Username string `json:"username"`
 		}{ID: 7},
 	}})
-	if !got.Identity.IsGroup || got.SessionKey != "telegram:group:-100" {
-		t.Fatalf("group identity/session = %+v / %q", got.Identity, got.SessionKey)
-	}
-	// Missing chat.type must fail closed as a group.
 	ch.handleUpdate(context.Background(), update{Message: &message{
 		MessageID: 2,
 		Text:      "hi",
@@ -429,8 +425,8 @@ func TestGroupMessageUsesGroupIdentityAndMissingTypeFailsClosed(t *testing.T) {
 			Username string `json:"username"`
 		}{ID: 7},
 	}})
-	if !got.Identity.IsGroup {
-		t.Fatalf("missing chat.type must fail closed as group: %+v", got.Identity)
+	if called != 0 {
+		t.Fatalf("non-private messages entered dispatch %d time(s)", called)
 	}
 }
 

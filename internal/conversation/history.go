@@ -11,7 +11,6 @@ import (
 // HistoryArchiveRecord is one user-visible committed record exposed to the derived history index.
 type HistoryArchiveRecord struct {
 	SessionRef string
-	Access     string
 	ID         string
 	Epoch      uint64
 	Seq        uint64
@@ -79,17 +78,8 @@ func ScanHistoryArchives() (HistoryArchiveScan, error) {
 			if turn.Seq > maxSeq {
 				maxSeq = turn.Seq
 			}
-			access := turn.HistoryAccess
-			if access != "group" {
-				access = "private"
-			}
-			ref := turn.HistoryRef
-			if ref == "" {
-				ref = entry.Name()
-			}
 			out.Records = append(out.Records, HistoryArchiveRecord{
-				SessionRef: ref,
-				Access:     access,
+				SessionRef: entry.Name(),
 				ID:         turn.ID,
 				Epoch:      turn.Epoch,
 				Seq:        turn.Seq,

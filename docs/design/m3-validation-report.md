@@ -1,6 +1,6 @@
 # M3 SQLite/FTS5 验证与实施报告
 
-状态：验证通过，已在 `feat/memory-phase-m3-history-search` 分支实现，尚未合并。
+状态：验证通过，带 scope 的版本已通过 PR #26 合并到 `main`，随后已由 [单用户全局历史检索方案](./single-user-global-history.md) 的全局 v2 实现替换；迁移手册见 [Task logs 迁移手册](../migrations/migrate-task-logs-to-global-history.md)。
 
 固定依赖：`modernc.org/sqlite v1.64.0`。没有引入 SQLite 专用 build tag；仓库没有 GoReleaser 配置，Dockerfile、release/CI workflow 和直接 `go build` 都使用相同的 `CGO_ENABLED=0` 普通 Go 构建流程。
 

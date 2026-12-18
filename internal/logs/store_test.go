@@ -359,3 +359,24 @@ func TestCleanupExpiredAndRetentionMaintenance(t *testing.T) {
 	cancel()
 	StartRetentionMaintenance(ctx, cfg)
 }
+
+func TestCleanupExpiredDefersToGlobalHistoryRetention(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &config.Config{
+		LogDir:               filepath.Join(dir, "logs"),
+		MemoryDir:            filepath.Join(dir, "memory"),
+		HistorySearchEnabled: true,
+	}
+	prev := config.C()
+	config.Set(cfg)
+	t.Cleanup(func() { config.Set(prev) })
+	ts := time.Date(2026, 4, 1, 8, 0, 0, 0, time.Local).UnixMilli()
+	AppendTaskLog(logAt("history-owned", ts, StatusSuccess, []string{"notes"}, "cli"))
+	res := CleanupExpired(time.Date(2026, 4, 5, 0, 0, 0, 0, time.Local), 24*time.Hour)
+	if len(res.Deleted) != 0 {
+		t.Fatalf("legacy cleanup bypassed global history protection: %+v", res)
+	}
+	if _, err := os.Stat(filepath.Join(cfg.LogDir, "2026-04-01.jsonl")); err != nil {
+		t.Fatalf("source log was deleted: %v", err)
+	}
+}

@@ -28,7 +28,7 @@ func TestHistoryToolSchemaHidesDatabaseScopeIdentifiers(t *testing.T) {
 	}
 }
 
-func TestHistoryToolUsesFrameworkScopeForIndexedArchive(t *testing.T) {
+func TestHistoryToolSearchesGlobalIndexWithOptionalProjectFilter(t *testing.T) {
 	dir := t.TempDir()
 	cfg := &config.Config{
 		MemoryDir:                  filepath.Join(dir, "memory"),
@@ -49,7 +49,6 @@ func TestHistoryToolUsesFrameworkScopeForIndexedArchive(t *testing.T) {
 	if err := conversation.AppendTurnAtEpoch(sessionKey, conversation.Turn{
 		TS: time.Now().UnixMilli(), Project: &project, Projects: []string{project},
 		User: "tool searchable phrase", Assistant: "tool answer",
-		HistoryRef: historysearch.SessionRef(sessionKey), HistoryAccess: "private",
 	}, 5, 1); err != nil {
 		t.Fatal(err)
 	}
@@ -71,8 +70,12 @@ func TestHistoryToolUsesFrameworkScopeForIndexedArchive(t *testing.T) {
 		t.Fatalf("unexpected tool result: %s", result.Text)
 	}
 
-	bad, _ := json.Marshal(historysearch.Args{Action: historysearch.ActionSearch, Query: "tool", Project: "other"})
-	if _, err := HistoryTool().Execute(context.Background(), bad); err == nil {
-		t.Fatal("history tool accepted a project outside the task allowlist")
+	filtered, _ := json.Marshal(historysearch.Args{Action: historysearch.ActionSearch, Query: "tool searchable", Project: "other"})
+	other, err := HistoryTool().Execute(context.Background(), filtered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(other.Text, "(no matching records)") {
+		t.Fatalf("project filter broadened the result: %s", other.Text)
 	}
 }

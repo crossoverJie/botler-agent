@@ -30,8 +30,8 @@ func TestMemoryConfigDefaults(t *testing.T) {
 	if c.MemoryRouteGlobalMaxChars != 300 || c.MemoryRecallMaxChars != 500 || c.ProjectLessonsMaxChars != 800 {
 		t.Fatalf("route/recall/lessons = %d/%d/%d", c.MemoryRouteGlobalMaxChars, c.MemoryRecallMaxChars, c.ProjectLessonsMaxChars)
 	}
-	if c.MemoryGroupWrite || c.MemoryStrictLog {
-		t.Fatal("group write and strict log must default off")
+	if c.MemoryStrictLog {
+		t.Fatal("strict log must default off")
 	}
 	if c.MemoryDir != filepath.Join(UserConfigDir(), "memory") {
 		t.Fatalf("MemoryDir = %q", c.MemoryDir)
@@ -59,7 +59,6 @@ func TestMemoryConfigParsing(t *testing.T) {
 		"MEMORY_ROUTE_GLOBAL_MAX_CHARS":       "250",
 		"MEMORY_RECALL_MAX_CHARS":             "450",
 		"PROJECT_LESSONS_MAX_CHARS":           "900",
-		"MEMORY_GROUP_WRITE":                  "1",
 		"MEMORY_STRICT_LOG":                   "1",
 		"MEMORY_PRINCIPAL_ALIASES":            "telegram:42=owner, wechat:wxid_a=owner, badentry",
 		"MEMORY_PROPOSAL_MAX_PENDING":         "5",
@@ -83,8 +82,8 @@ func TestMemoryConfigParsing(t *testing.T) {
 		c.ProjectLessonsMaxChars != 900 {
 		t.Fatalf("memory limits not parsed: %+v", c)
 	}
-	if !c.MemoryGroupWrite || !c.MemoryStrictLog {
-		t.Fatalf("flags not parsed: group=%v strict=%v", c.MemoryGroupWrite, c.MemoryStrictLog)
+	if !c.MemoryStrictLog {
+		t.Fatal("strict log flag was not parsed")
 	}
 	if c.MemoryPrincipalAliases["telegram:42"] != "owner" || c.MemoryPrincipalAliases["wechat:wxid_a"] != "owner" {
 		t.Fatalf("aliases = %+v", c.MemoryPrincipalAliases)

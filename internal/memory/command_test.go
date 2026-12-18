@@ -108,21 +108,14 @@ func TestMemoryCommandLifecycle(t *testing.T) {
 
 func TestMemoryCommandFlagsAndErrors(t *testing.T) {
 	setupMemoryConfig(t)
-	cfg := config.C()
-	cfg.MemoryGroupWrite = true
-	acc := Access{Identity: identity.Identity{Channel: "telegram", ConversationID: "-1", PrincipalID: "7", IsGroup: true}}
+	acc := Access{Identity: identity.Identity{Channel: "telegram", ConversationID: "42", PrincipalID: "7"}}
 	r := ExecuteCommand(acc, "/memory add --scope=personal --project=cook 群聊记忆")
 	if !r.Success {
-		t.Fatalf("group personal add with flag = %+v", r)
+		t.Fatalf("personal add with flag = %+v", r)
 	}
 	r = ExecuteCommand(acc, "/memory list personal cook")
 	if !r.Success || len(r.IDs) != 1 {
-		t.Fatalf("group list = %+v", r)
-	}
-	// group cannot read global via command
-	r = ExecuteCommand(acc, "/memory list global")
-	if r.Success {
-		t.Fatalf("group global list must fail: %+v", r)
+		t.Fatalf("personal list = %+v", r)
 	}
 	r = ExecuteCommand(acc, "/memory bogus")
 	if r.Success || !strings.Contains(r.Reply, "用法") {

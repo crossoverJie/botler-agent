@@ -762,7 +762,7 @@ func importedRecordIDs(path string) ([]string, error) {
 // CleanupExpired removes whole day files whose source retention deadline has passed and leaves
 // history deletion intents before unlinking any file.
 func CleanupExpired(now time.Time, retention time.Duration) CleanupResult {
-	if retention <= 0 {
+	if retention <= 0 || historyOwnsRetention() {
 		return CleanupResult{Deleted: []string{}}
 	}
 	var days []string
@@ -780,6 +780,25 @@ func CleanupExpired(now time.Time, retention time.Duration) CleanupResult {
 		return CleanupResult{Deleted: []string{}}
 	}
 	return CleanupLogs(CleanupOptions{Days: days})
+}
+
+func historyOwnsRetention() bool {
+	cfg := config.C()
+	if cfg.HistorySearchEnabled {
+		return true
+	}
+	if cfg.MemoryDir == "" {
+		return false
+	}
+	if deletion.DBExists(cfg) {
+		return true
+	}
+	for _, name := range []string{"history-import-sources.json", "history-scope.key"} {
+		if _, err := os.Stat(filepath.Join(deletion.MemoryDir(cfg), name)); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // StartRetentionMaintenance applies the configured source-log retention independently of whether
