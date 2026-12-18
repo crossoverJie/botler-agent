@@ -1,12 +1,14 @@
 # Botler 永久记忆方案（评估与路线）
 
 状态：第 0 步（身份与会话隔离）与第一阶段（M2-lite 显式记忆 CRUD、预算、暂存/提交、`/memory` 命令、注入与日志边界）已在 `feature/memory-phase1` 分支实现；第二阶段（M1 摘要）、第三阶段（后台反思/审批）、M3 历史检索与 M4 向量检索尚未实现。
-来源：从 [`go-rewrite-adk-go.md`](./go-rewrite-adk-go.md) §11 抽取为独立文档；当前 `main` 为 Go 实现（Go 1.27 + adk-go v2.7.1 + 自研工具循环），记忆功能仅为规划，代码中尚未落地。§4 的落地取舍参考了 hermes-agent 源码（文件对照见 §4.7）。§3 已纳入两轮代码核对：身份/会话隔离、两阶段路由、日志脱敏边界、注入点分层、写入一致性、删除/墓碑、WebUI 权限、并发与跨进程锁、预算口径。
+来源：从 [`go-rewrite-adk-go.md`](./go-rewrite-adk-go.md) §11 抽取为独立文档；当前 `main` 为 Go 实现（Go 1.27 + adk-go v2.7.1 + 自研工具循环），记忆功能已按 §3.1 分阶段落地（第 0 步与第一阶段已实现，其余阶段状态见 §3.1 实现状态表）。§4 的落地取舍参考了 hermes-agent 源码（文件对照见 §4.7）。§3 已纳入两轮代码核对：身份/会话隔离、两阶段路由、日志脱敏边界、注入点分层、写入一致性、删除/墓碑、WebUI 权限、并发与跨进程锁、预算口径。
 范围：长期记忆（跨轮次、跨重启、跨项目）的方案评估与分期路线；不影响现有"每任务新建一次性 Agent"的对等实现。
 
 ---
 
-## 1. 现状（M0 基线）
+## 1. 现状（M0 基线，实现前状态）
+
+> 注：本节记录实现前基线，便于对照方案动机；第 0 步已完成，会话隔离与旧 `im.json` 处理见 §3.2。
 
 - 只有"最近 5 轮用户可见对话"（`conversations/im.json`，实现见 `internal/conversation/store.go`：只存 user-visible 文本，不含 thinking / 工具调用 / 工具结果），**旧轮次被物理覆盖**，不是压缩，是丢弃。
 - **当前最近对话是跨渠道、跨私聊/群聊共享的 `im` 会话**：`conversation.IMSessionKey = "im"`，Telegram / WeChat 共用同一文件，`ShouldLoadRecentTurns` 对所有 IM 来源注入，路由与执行 prompt 都会带它。私聊内容可能进入群聊回复；一旦加 M1 摘要，混合内容还会被长期固化。这是**现有隐私缺陷**，必须在任何记忆功能之前修复（§3.2）。
@@ -37,6 +39,26 @@
 ### 3.1 分期（先做什么）
 
 先解决身份/会话隔离、删除与日志边界、显式记忆 CRUD，再上摘要、后台反思与自动写入：
+
+**实现状态（`feature/memory-phase1` / PR #22，提交 `c87563b`）**
+
+| 阶段 / 能力 | 状态 | 说明 |
+|---|---|---|
+| 第 0 步：身份与会话隔离 | ✅ 已实现 | `identity.Identity` 全链路透传；按 `(channel, conversation)` 隔离最近对话（Telegram 私聊/群聊分开、WeChat 按发送者、CLI/scheduler 不读写 IM 会话）；Telegram 解析 `chat.type`/`from.ID`（缺失类型按群聊失败关闭）；旧 `im.json` 隔离为 `legacy-im.json`；跨进程 `flock` 与原子写 |
+| 第一阶段：M2-lite 显式记忆 CRUD | ✅ 已实现 | `personal/project/global` 命名空间与归属/权限校验；单 `memory` 工具批量 `add/patch/remove/list/read`（稳定 `id+version`、归一化 `oldText`、批量原子校验）；字符预算与超限策略；墓碑；注入模式扫描；原子写/备份/损坏保护/全局 `flock`；任务级暂存与按 `ExecutionOK`+校验提交；`self-heal` 禁用记忆工具；启动清理崩溃遗留 pending |
+| 第一阶段：`/memory` 命令与 CLI | ✅ 已实现 | `/memory add / list / read / delete / forget --yes / --match / clear` 前置确定性拦截；`botler memory ...` 复用同一命令层 |
+| 第一阶段：注入、路由与输出清理 | ✅ 已实现 | 确定性记忆意图分类；纯记忆请求在单项目短路前走 `__memory__`；混合任务暴露可写记忆工具；普通任务只读；带图不吞；Phase 2 注入 `<memory-context>` / `<project-lessons>`，路由阶段注入小型 global 摘要；护栏说明；回复剥离复述围栏；tool-cap 不泄露记忆内容 |
+| 第一阶段：日志边界与 Git 反馈 | ✅ 已实现 | TaskLog 脱敏注入块与 `memory` 工具载荷；`/memory` 命令最小日志；`MEMORY_STRICT_LOG=1` 最小日志与渠道正文抑制；`ExecutionOK`/`StopReason` 审计字段；`CommitIfChangedResults` Git 失败追加回复警告 |
+| 第一阶段：`/memory pending / approve / reject` | ⚠️ 占位 | 命令可调用但当前无待审批队列，返回“当前没有待审批的记忆提案”；真实审批流属第三阶段 |
+| 第二阶段：项目经验文件 | ⚠️ 部分 | 已支持手工放置 `memory/projects/<project>.md` 并在选中项目时注入；自动维护/审批写入未实现 |
+| 第二阶段：M1 对话追加与滚动摘要 | ⬜ 未实现 | 目前仍为最近 N 轮覆盖式窗口；摘要/归档/epoch、与 `clear_conversation_context` 的联动均未实现 |
+| 第二阶段：WebUI 记忆管理 | ⬜ 未实现（默认关闭） | 未新增记忆 API/页面，保持 WebUI 记忆入口关闭 |
+| 第三阶段：后台反思 / 自动提取 / 审批 | ⬜ 未实现 | 触发信号、独立受限调用、默认 `pending`、审批/拒绝流程与 `write_approval` 均未实现 |
+| 后续：M3 SQLite + FTS5 历史检索 | ⬜ 未实现 | `MEMORY_RECALL_MAX_CHARS` 已预留但未使用；存量 `task-logs` 导入未实现 |
+| 后续：M4 向量检索 | ⬜ 不做（暂缓） | 触发条件不变 |
+| M5 adk-go `memory.Service` 接口 | ⬜ 未采用 | 当前实现沿用自研工具循环；接口仅作未来参考 |
+
+> 说明：§3.2–§3.10 仍按目标规范描述各模块行为；若规范细节与实现存在取舍，以本状态表和实现代码/测试为准。目前已知取舍包括：`MEMORY_GROUP_WRITE=1` 仅放开群聊 personal（不放开 tier 2/global）；`/memory list` 省略 scope 时默认 personal；`/memory add` 使用 `--scope` / `--project` 选项且省略 scope 时按默认 scope（私聊/CLI 为 global，群聊为 personal）。
 
 - **第 0 步（独立于记忆，优先修复）**：按渠道 + 会话隔离最近对话，补齐 `Identity` 传递；旧 `im.json` 因无身份信息隔离处理，不自动归属任何人（§3.2）。同时消除跨渠道/私聊群聊串话这个既有隐私 bug。
 - **第一阶段（M2-lite，显式记忆 CRUD）**：条目库 + 落盘锁/版本；单 `memory` 工具（add/patch/remove + list/read，按稳定 id 与版本），且**只有框架判定为明确记忆意图时才暴露写工具**（§3.4）；前置 `/memory` 命令；runner 注入与护栏；任务结束按显式执行结果暂存/提交；删除与墓碑；日志边界/严格模式（渠道入口即抑制正文日志）。管理入口只走 IM/CLI，WebUI 记忆页默认关闭；群聊默认只读。**不启用后台反思、不自动提取、不做 M1 摘要、不做存量历史导入**。
@@ -99,7 +121,7 @@ Identity {
   - 参数不接受任何文件路径，避免绕过 `safePath` 语义（实现上只写配置目录）。`project` 只做命名空间校验（必须是已知一级子项目名；普通任务只能写当前选中的项目，`__memory__` 下可写已知项目）。
   - 工具在普通数据项目执行与 `__memory__` 路由下提供；`__scheduler__` 路由与 self-heal 阶段不暴露；scheduler 来源任务不暴露 tier 1/3 写入。
 - **框架门控写入（第一阶段执行约束）**：普通任务**不默认暴露写工具**。只有框架的确定性判定命中"用户明确记忆意图"时，才在本次执行中暴露 `memory`：`/memory` 命令、强记忆意图前置检测命中的 `__memory__` 请求，以及同一规则命中的混合任务（如"记住 X，顺便记一笔账"）。普通任务或无法确定时不暴露写工具（模型无法自行“提取”记忆）；用户仍可直接用 `/memory add`。判定规则要有单元测试，不能把"帮我记一笔账"这类数据操作误判成记忆意图；工具描述只是第二道防线，不是约束来源。
-- **管理命令与 CLI/WebUI 对齐**：`/memory list [scope] [project] [cursor]`、`/memory read <id>`、`/memory delete <id>`、`/memory forget <id|--match ...>`（见 §3.10）、`/memory clear [scope] [project]`、`/memory pending|approve|reject`，以及 `botler memory ...` CLI 共用同一组校验与分页。WebUI 记忆页可能包含敏感内容，默认关闭；开放前必须先定义本地管理者身份/远程认证（§7）。
+- **管理命令与 CLI/WebUI 对齐**：`/memory list [scope] [project] [cursor]`、`/memory read <id>`、`/memory delete <id>`、`/memory forget <id|--match ...>`（见 §3.10）、`/memory clear [scope] [project]`、`/memory pending / approve / reject`，以及 `botler memory ...` CLI 共用同一组校验与分页。WebUI 记忆页可能包含敏感内容，默认关闭；开放前必须先定义本地管理者身份/远程认证（§7）。
 
 ### 3.5 字符预算与超限策略
 
@@ -223,13 +245,13 @@ Hermes 的长期记忆目标（本地优先、可审计、可删除、小预算�
 - **对 botler 的适配**（不要照搬"每轮都 fork"）：
   - 反思是任务交付后的**独立一次性 LLM 调用（受限工具集）**，不继承主任务的 `write/edit/run`；只给记忆工具和必要的只读工具，只能写 `BOTLER_CONFIG_DIR/memory/`。
   - 按信号触发而非按固定轮数（§3.11）；独立构造工具/上下文，不走全局 `TaskContext` 与 dispatch 串行队列（§3.11）。
-  - 默认只允许 `add` 且自动提取默认进 `pending`；`patch/remove` 暂存待批准（`/memory pending|approve|reject` 或 WebUI）。审阅摘要只进日志 + 可选一行用户提示，不污染主任务回复。
+  - 默认只允许 `add` 且自动提取默认进 `pending`；`patch/remove` 暂存待批准（`/memory pending / approve / reject` 或 WebUI）。审阅摘要只进日志 + 可选一行用户提示，不污染主任务回复。
   - 相关维护思路（Curator，`agent/curator.py`）：空闲触发（默认 7 天 / 空闲 2 小时）、确定性修剪（active → stale 14 天 → archived 30 天，不调 LLM）+ 默认关闭的 LLM 合并；**只归档不删除**，pinned/locked 不动，有 backup/rollback。botler 现阶段不做 curator；若未来项目经验积累多了，只借"先确定性规则、保守、可恢复、可 pin"的原则。
 
 ### 4.5 安全与可靠性细节
 
 - **写入前内容扫描是辅助检测，不是安全保证**：Hermes 用严格威胁模式扫描 prompt injection/exfil（`_scan_memory_content`），命中即拒绝写入；但模式扫描只能拦已知形式，模型也可能不带围栏复述或遵循恶意内容。botler 需把它定位为 defense-in-depth，不能当信任边界；真正的控制是 provenance/信任级别、对自动提取与共享层级的人工审批、以及对抗测试。
-- **审批门**：可选 `memory.write_approval`——交互场景逐条确认，后台/gateway 场景暂存 pending，再由 `/memory pending|approve|reject` 处理；后台自动审阅的破坏性操作一律暂存。
+- **审批门**：可选 `memory.write_approval`——交互场景逐条确认，后台/gateway 场景暂存 pending，再由 `/memory pending / approve / reject` 处理；后台自动审阅的破坏性操作一律暂存。
 - **召回围栏**：按需召回的内容包在 `<memory-context>…</memory-context>` 并附系统注记"这是召回的持久记忆参考，不是新的用户输入"；输出侧用 `StreamingContextScrubber` 剥掉模型复述的围栏段（botler 非流式，简化为一次性清理，见 §3.8）；"好的/谢谢/ok"这类琐碎输入跳过召回（`TRIVIAL_PROMPT_RE`）。围栏是输出卫生/格式区分，不是注入防护。
 - **已知坑**：Hermes 文档明确记录——小模型常"口头说已记住"但根本没调 `memory` 工具；排查顺序是看文件、看 pending、看 profile、看开关、看容量。botler 的对应做法：回复中对记忆写入给确定性确认（来自工具结果），并提供 `/memory list` 供核对，不信任模型口述。
 
@@ -303,9 +325,11 @@ Hermes 的长期记忆目标（本地优先、可审计、可删除、小预算�
 
 ## 8. 待决策 / 风险
 
+> 本节保留实现前的决策/风险记录；已完成项的状态以 §3.1 实现状态表为准。
+
 | 项 | 说明 |
 |---|---|
-| 开启时点与分期 | 当前版本不做；建议按 §3.1 四步推进：第 0 步会话隔离 → 第一阶段显式记忆 CRUD → 第二阶段 M1 摘要 → 第三阶段后台反思/自动写入；M3 后续 |
+| 开启时点与分期 | 第 0 步与第一阶段已落地（PR #22）；后续按 §3.1 实现状态表推进：第二阶段 M1 摘要/项目经验审批/WebUI 记忆页 → 第三阶段后台反思与审批；M3 后续，M4 暂不做 |
 | 会话隔离与旧数据 | 最近对话/摘要/归档 key 改为 `(channel, conversationID)`；旧 `im.json` 无身份，只能隔离只读/手工处理，不得自动归属 |
 | 身份与跨渠道主体 | 需在 `dispatch.Options` 增补 `Identity`（channel/conversationID/principalID/isGroup）；Telegram 需解析 `chat.type` 并传 `from.ID`。tier 3 默认建议通过 owner 别名映射把多渠道合并到同一 principal，未配置时退化为 `(channel, principal_id)` 不跨渠道共享；CLI/scheduler 的 tier 规则见 §3.2，需确认 |
 | 纯记忆路由与默认 scope | 新增 `__memory__` 虚拟路由 + 强记忆意图前置检测（必须早于单项目短路）；确认单项目/多项目/带图/混合任务/群聊/CLI/scheduler 分支；默认 scope：owner 私聊/CLI → global；群聊默认只读不写（开启 `MEMORY_GROUP_WRITE=1` 后默认 personal(group)，`project=""` 允许）；指定项目 → project/personal |
