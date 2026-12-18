@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/crossoverJie/botler-agent/internal/config"
+	"github.com/crossoverJie/botler-agent/internal/conversation"
 	"github.com/crossoverJie/botler-agent/internal/filelock"
 	"github.com/crossoverJie/botler-agent/internal/identity"
 )
@@ -802,5 +803,97 @@ func TestForgetMatchConcurrentWriterDoesNotLoseUpdates(t *testing.T) {
 	}
 	if unrelated != 20 {
 		t.Fatalf("lost updates: unrelated entries = %d, want 20", unrelated)
+	}
+}
+
+func enableConversationArchiveForTest(t *testing.T, cfg *config.Config) {
+	t.Helper()
+	root := t.TempDir()
+	cfg.ConversationDir = filepath.Join(root, "conversations")
+	cfg.ConversationV2Dir = filepath.Join(root, "conversations-v2")
+	cfg.ConversationContextOn = true
+	cfg.ConversationContextTurns = 5
+	cfg.ConversationTurnMaxChars = 4000
+	cfg.ConversationArchiveEnabled = true
+}
+
+func TestForgetOnlyTouchesCallerConversationArchive(t *testing.T) {
+	setupMemoryConfig(t)
+	cfg := config.C()
+	enableConversationArchiveForTest(t, cfg)
+	owner := identity.Identity{Channel: "telegram", ConversationID: "42", PrincipalID: "7"}
+	other := identity.Identity{Channel: "telegram", ConversationID: "99", PrincipalID: "8"}
+	acc := Access{Identity: owner, WriteAllowed: true}
+	now := time.Now().UnixMilli()
+	if err := conversation.AppendTurn(owner.SessionKey(), conversation.Turn{
+		TS: now, User: "coffee in owner chat", Assistant: "reply",
+	}, 5); err != nil {
+		t.Fatal(err)
+	}
+	if err := conversation.AppendTurn(other.SessionKey(), conversation.Turn{
+		TS: now, User: "coffee in other chat", Assistant: "reply",
+	}, 5); err != nil {
+		t.Fatal(err)
+	}
+
+	if n, err := ForgetMatch(acc, "coffee"); err != nil || n != 0 {
+		t.Fatalf("no-match forget = %d, %v", n, err)
+	}
+	if got := conversation.LoadSnapshot(other.SessionKey(), 5).Recent; len(got) != 1 {
+		t.Fatalf("no-match forget touched another archive: %+v", got)
+	}
+
+	if _, err := ApplyDirect(acc, ToolArgs{
+		Scope:      "personal",
+		Operations: []Operation{{Action: "add", Content: "coffee in owner chat"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := ForgetMatch(acc, "coffee"); err != nil || n != 1 {
+		t.Fatalf("owner forget = %d, %v", n, err)
+	}
+	if got := conversation.LoadSnapshot(owner.SessionKey(), 5).Recent; len(got) != 0 {
+		t.Fatalf("owner archive retained forgotten text: %+v", got)
+	}
+	if got := conversation.LoadSnapshot(other.SessionKey(), 5).Recent; len(got) != 1 ||
+		got[0].User != "coffee in other chat" {
+		t.Fatalf("another user's archive was modified: %+v", got)
+	}
+}
+
+func TestForgetReportsArchiveFailureWithoutFailingCommand(t *testing.T) {
+	setupMemoryConfig(t)
+	cfg := config.C()
+	enableConversationArchiveForTest(t, cfg)
+	acc := privateAccess()
+	if _, err := ApplyDirect(acc, ToolArgs{
+		Scope:      "personal",
+		Operations: []Operation{{Action: "add", Content: "forget-me archive warning"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := conversation.AppendTurn(acc.Identity.SessionKey(), conversation.Turn{
+		TS: time.Now().UnixMilli(), User: "forget-me archive warning", Assistant: "reply",
+	}, 5); err != nil {
+		t.Fatal(err)
+	}
+	err := filepath.WalkDir(cfg.ConversationV2Dir, func(path string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if !d.IsDir() && strings.HasSuffix(path, ".jsonl") {
+			return os.WriteFile(path, []byte("{corrupt committed line\n"), 0o600)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := ExecuteCommand(acc, "/memory forget --match forget-me --yes")
+	if !res.Success {
+		t.Fatalf("archive cleanup failure must not fail forget: %+v", res)
+	}
+	if !strings.Contains(res.Reply, "归档清理未完成") {
+		t.Fatalf("warning missing from reply: %q", res.Reply)
 	}
 }

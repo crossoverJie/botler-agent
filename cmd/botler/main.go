@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/crossoverJie/botler-agent/internal/channels/telegram"
 	"github.com/crossoverJie/botler-agent/internal/channels/wechat"
@@ -24,6 +25,7 @@ import (
 	"github.com/crossoverJie/botler-agent/internal/memory"
 	"github.com/crossoverJie/botler-agent/internal/monitor"
 	"github.com/crossoverJie/botler-agent/internal/paths"
+	"github.com/crossoverJie/botler-agent/internal/runner"
 	"github.com/crossoverJie/botler-agent/internal/scheduler"
 	"github.com/crossoverJie/botler-agent/internal/version"
 	"github.com/crossoverJie/botler-agent/internal/webui"
@@ -77,6 +79,10 @@ func main() {
 	if _, err := memory.CleanupProposals(config.C()); err != nil {
 		fmt.Fprintf(os.Stderr, "[main] proposal cleanup failed: %v\n", err)
 	}
+	if err := conversation.CleanupArchives(time.Now()); err != nil {
+		fmt.Fprintf(os.Stderr, "[main] conversation archive cleanup failed: %v\n", err)
+	}
+	runner.ValidateConversationSummaryConfig()
 
 	// CLI management: `botler memory ...` uses the same command layer as /memory in chat.
 	if len(args) > 0 && args[0] == "memory" {
@@ -122,6 +128,11 @@ func main() {
 	cfg := config.C()
 	if positional == "" {
 		fmt.Printf("[main] model: %s/%s (config: %s)\n", cfg.Provider, cfg.Model, config.UserConfigDir())
+		var summaryModel conversation.Summarizer
+		if cfg.ConversationSummaryEnabled {
+			summaryModel, _ = runner.NewConversationSummarizer()
+		}
+		conversation.StartMaintenance(ctx, summaryModel)
 	}
 
 	// CLI one-shot mode: run a single message and exit (local debugging / end-to-end testing).

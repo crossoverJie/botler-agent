@@ -198,17 +198,21 @@ func ExecuteCommand(acc Access, message string) CommandResult {
 			return CommandResult{Reply: "彻底遗忘需要确认，请在命令末尾加 --yes（备份文件可能保留旧内容直到轮转）。", Success: false, Subcommand: sub}
 		}
 		if matchMode {
-			n, err := ForgetMatch(writeAcc, target)
+			res, err := forgetMatchDetailed(writeAcc, target)
 			if err != nil {
 				return CommandResult{Reply: "彻底遗忘失败：" + err.Error(), Success: false, Subcommand: sub}
 			}
-			return CommandResult{Reply: "已彻底遗忘匹配的 " + strconv.Itoa(n) + " 条记忆（含墓碑、待提交操作；备份可能保留旧内容直到轮转）。", Success: true, Subcommand: sub, OpCount: n}
+			reply := "已彻底遗忘匹配的 " + strconv.Itoa(res.removed) + " 条记忆（含墓碑、待提交操作；备份可能保留旧内容直到轮转）。"
+			reply = appendArchiveWarning(reply, res.archiveWarning)
+			return CommandResult{Reply: reply, Success: true, Subcommand: sub, OpCount: res.removed}
 		}
-		e, err := ForgetByID(writeAcc, target)
+		res, err := forgetByIDDetailed(writeAcc, target)
 		if err != nil {
 			return CommandResult{Reply: "彻底遗忘失败：" + err.Error(), Success: false, Subcommand: sub}
 		}
-		return CommandResult{Reply: "已彻底遗忘记忆 " + e.ID + "（含墓碑、待提交操作；备份可能保留旧内容直到轮转）。", Success: true, Subcommand: sub, OpCount: 1, IDs: []string{e.ID}}
+		reply := "已彻底遗忘记忆 " + res.entry.ID + "（含墓碑、待提交操作；备份可能保留旧内容直到轮转）。"
+		reply = appendArchiveWarning(reply, res.archiveWarning)
+		return CommandResult{Reply: reply, Success: true, Subcommand: sub, OpCount: 1, IDs: []string{res.entry.ID}}
 
 	case "clear":
 		scope := DefaultScope(acc.Identity)
@@ -326,6 +330,13 @@ func ExecuteCommand(acc Access, message string) CommandResult {
 	default:
 		return CommandResult{Reply: "未知子命令 " + sub + "\n" + commandUsage, Success: false, Subcommand: sub}
 	}
+}
+
+func appendArchiveWarning(reply, warning string) string {
+	if warning == "" {
+		return reply
+	}
+	return reply + "\n⚠️ 当前会话归档清理未完成：后台维护会重试已写入的删除意图；若归档损坏请先修复。任务日志和备份中仍可能有残留。"
 }
 
 func proposalErrReply(err error) string {

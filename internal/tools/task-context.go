@@ -17,6 +17,10 @@ type TaskContext struct {
 	// ConversationSessionKey is set only for IM execute tasks; it decides whether
 	// clear_conversation_context is available at all (part of the security boundary).
 	ConversationSessionKey string
+	// ConversationEpoch is the task's starting epoch. The clear tool advances it in place so a
+	// clear-and-continue task records its final turn in the newly created epoch.
+	ConversationEpoch uint64
+	ConversationReset bool
 	// Projects is the task-local subset enforced on top of the global allowlist (nil = no subset).
 	Projects []string
 	// Identity is the sender/conversation identity propagated by the runner.

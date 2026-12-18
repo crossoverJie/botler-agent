@@ -70,3 +70,83 @@ func TestMemoryConfigParsing(t *testing.T) {
 		t.Fatalf("invalid values must fall back: %d/%d", c.MemoryInjectMaxChars, c.MemoryPersonalMaxChars)
 	}
 }
+
+func TestConversationArchiveConfigDefaultsAndParsing(t *testing.T) {
+	withEnv(t, map[string]string{
+		"CONVERSATION_ARCHIVE_ENABLED":           "",
+		"CONVERSATION_ARCHIVE_RETENTION":         "",
+		"CONVERSATION_ARCHIVE_SESSION_MAX_BYTES": "",
+		"CONVERSATION_ARCHIVE_TOTAL_MAX_BYTES":   "",
+		"CONVERSATION_ARCHIVE_SEGMENT_MAX_BYTES": "",
+		"CONVERSATION_ARCHIVE_SEGMENT_MAX_AGE":   "",
+		"CONVERSATION_ARCHIVE_CLEANUP_INTERVAL":  "",
+		"CONVERSATION_SUMMARY_ENABLED":           "",
+		"CONVERSATION_SUMMARY_PROVIDER":          "",
+		"CONVERSATION_SUMMARY_MODEL":             "",
+		"CONVERSATION_SUMMARY_TRIGGER_TURNS":     "",
+		"CONVERSATION_SUMMARY_KEEP_TURNS":        "",
+		"CONVERSATION_SUMMARY_MAX_CHARS":         "",
+		"CONVERSATION_SUMMARY_INPUT_MAX_CHARS":   "",
+		"CONVERSATION_SUMMARY_TIMEOUT":           "",
+		"CONVERSATION_SUMMARY_RETRY_BACKOFF":     "",
+	})
+	c := Load()
+	if c.ConversationArchiveEnabled || c.ConversationSummaryEnabled {
+		t.Fatalf("archive and summary must default off: %v/%v", c.ConversationArchiveEnabled, c.ConversationSummaryEnabled)
+	}
+	if c.ConversationArchiveRetention != 720*time.Hour ||
+		c.ConversationArchiveSessionMax != 20<<20 ||
+		c.ConversationArchiveTotalMax != 200<<20 ||
+		c.ConversationArchiveSegmentMax != 2<<20 ||
+		c.ConversationArchiveSegmentMaxAge != 24*time.Hour ||
+		c.ConversationArchiveCleanupEvery != time.Hour {
+		t.Fatalf("archive defaults = %+v", c)
+	}
+	if c.ConversationSummaryTriggerTurns != 12 || c.ConversationSummaryKeepTurns != 5 ||
+		c.ConversationSummaryMaxChars != 1200 || c.ConversationSummaryInputMaxChars != 8000 ||
+		c.ConversationSummaryTimeout != 30*time.Second || c.ConversationSummaryRetryBackoff != 10*time.Minute {
+		t.Fatalf("summary defaults = %+v", c)
+	}
+	if c.ConversationV2Dir != filepath.Join(UserConfigDir(), "conversations-v2") {
+		t.Fatalf("ConversationV2Dir = %q", c.ConversationV2Dir)
+	}
+
+	withEnv(t, map[string]string{
+		"CONVERSATION_ARCHIVE_ENABLED":           "1",
+		"CONVERSATION_ARCHIVE_RETENTION":         "48h",
+		"CONVERSATION_ARCHIVE_SESSION_MAX_BYTES": "1024",
+		"CONVERSATION_ARCHIVE_TOTAL_MAX_BYTES":   "4096",
+		"CONVERSATION_ARCHIVE_SEGMENT_MAX_BYTES": "256",
+		"CONVERSATION_ARCHIVE_SEGMENT_MAX_AGE":   "2h",
+		"CONVERSATION_ARCHIVE_CLEANUP_INTERVAL":  "15m",
+		"CONVERSATION_SUMMARY_ENABLED":           "1",
+		"CONVERSATION_SUMMARY_PROVIDER":          "summary-provider",
+		"CONVERSATION_SUMMARY_MODEL":             "summary-model",
+		"CONVERSATION_SUMMARY_TRIGGER_TURNS":     "6",
+		"CONVERSATION_SUMMARY_KEEP_TURNS":        "0",
+		"CONVERSATION_SUMMARY_MAX_CHARS":         "600",
+		"CONVERSATION_SUMMARY_INPUT_MAX_CHARS":   "3000",
+		"CONVERSATION_SUMMARY_TIMEOUT":           "5s",
+		"CONVERSATION_SUMMARY_RETRY_BACKOFF":     "2m",
+	})
+	c = Load()
+	if !c.ConversationArchiveEnabled || !c.ConversationSummaryEnabled ||
+		c.ConversationArchiveRetention != 48*time.Hour || c.ConversationArchiveSessionMax != 1024 ||
+		c.ConversationArchiveTotalMax != 4096 || c.ConversationArchiveSegmentMax != 256 ||
+		c.ConversationArchiveSegmentMaxAge != 2*time.Hour || c.ConversationArchiveCleanupEvery != 15*time.Minute ||
+		c.ConversationSummaryProvider != "summary-provider" || c.ConversationSummaryModel != "summary-model" ||
+		c.ConversationSummaryTriggerTurns != 6 || c.ConversationSummaryKeepTurns != 0 ||
+		c.ConversationSummaryMaxChars != 600 || c.ConversationSummaryInputMaxChars != 3000 ||
+		c.ConversationSummaryTimeout != 5*time.Second || c.ConversationSummaryRetryBackoff != 2*time.Minute {
+		t.Fatalf("parsed archive config = %+v", c)
+	}
+
+	withEnv(t, map[string]string{
+		"CONVERSATION_SUMMARY_TRIGGER_TURNS": "4",
+		"CONVERSATION_SUMMARY_KEEP_TURNS":    "9",
+	})
+	c = Load()
+	if c.ConversationSummaryKeepTurns != 3 {
+		t.Fatalf("keep >= trigger must clamp to trigger-1, got %d", c.ConversationSummaryKeepTurns)
+	}
+}

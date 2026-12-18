@@ -181,7 +181,7 @@ type clearConversationTool struct{}
 func (clearConversationTool) Name() string  { return "clear_conversation_context" }
 func (clearConversationTool) Label() string { return "Clear conversation context" }
 func (clearConversationTool) Description() string {
-	return "Clear the shared recent IM conversation history. Call this only when the user explicitly asks to start a new task and ignore/reset/clear the previous context. After clearing, continue with the current request if one was provided."
+	return "Clear the current IM conversation context while preserving its archived history boundary. Call this only when the user explicitly asks to start a new task and ignore/reset/clear the previous context. After clearing, continue with the current request if one was provided."
 }
 
 func (clearConversationTool) Schema() json.RawMessage {
@@ -193,6 +193,14 @@ func (clearConversationTool) Execute(_ context.Context, _ json.RawMessage) (agen
 	if ctx == nil || ctx.ConversationSessionKey == "" {
 		return agentrt.ToolResult{}, errors.New("Conversation context can only be cleared for IM user tasks.")
 	}
-	conversation.ClearSession(ctx.ConversationSessionKey)
-	return agentrt.ToolResult{Text: "Conversation context cleared.", Details: map[string]any{}}, nil
+	reset, err := conversation.ResetSession(ctx.ConversationSessionKey)
+	if err != nil {
+		return agentrt.ToolResult{}, err
+	}
+	ctx.ConversationEpoch = reset.Epoch
+	ctx.ConversationReset = true
+	return agentrt.ToolResult{
+		Text:    "Conversation context cleared.",
+		Details: map[string]any{"epoch": reset.Epoch, "committed_seq": reset.CommittedSeq},
+	}, nil
 }
