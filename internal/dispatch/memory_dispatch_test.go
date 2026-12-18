@@ -407,6 +407,24 @@ func TestDispatchCleansEchoedMemoryBlockFromReply(t *testing.T) {
 	}
 }
 
+func TestDispatchCleansEchoedConversationSummaryFromReply(t *testing.T) {
+	setupMemory(t, 20)
+	id := tgID()
+	rt := &fake.Runtime{Steps: []fake.Step{{Text: "答案\n<conversation-summary>old-summary</conversation-summary>\n结束"}}}
+	runner.SetRuntimeForTest(rt)
+	res := Dispatch(context.Background(), "继续", Options{Source: "telegram", Identity: id, ID: "tg:summary-echo"})
+	if strings.Contains(res.Text, "conversation-summary") || strings.Contains(res.Text, "old-summary") {
+		t.Fatalf("echoed summary block not stripped: %q", res.Text)
+	}
+	if !strings.Contains(res.Text, "答案") || !strings.Contains(res.Text, "结束") {
+		t.Fatalf("normal reply text lost: %q", res.Text)
+	}
+	turns := conversation.LoadRecentTurns(id.SessionKey(), 5)
+	if len(turns) != 1 || strings.Contains(turns[0].Assistant, "old-summary") {
+		t.Fatalf("summary echo stored in conversation history: %+v", turns)
+	}
+}
+
 func TestDispatchPureMemoryWorksWithoutDataProjects(t *testing.T) {
 	root := t.TempDir()
 	config.Set(&config.Config{

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/crossoverJie/botler-agent/internal/config"
+	"github.com/crossoverJie/botler-agent/internal/conversation"
 	"github.com/crossoverJie/botler-agent/internal/filelock"
 )
 
@@ -1274,42 +1275,60 @@ func DeleteByID(acc Access, id string) (Entry, error) {
 	return deleteByIDLocked(acc, id, cfg)
 }
 
-// ForgetByID deletes an entry, tombstones it and purges staged references to it.
-func ForgetByID(acc Access, id string) (Entry, error) {
+type forgetResult struct {
+	entry          Entry
+	removed        int
+	archiveWarning string
+}
+
+func forgetByIDDetailed(acc Access, id string) (forgetResult, error) {
 	cfg := config.C()
 	release, err := lockMemory(cfg)
 	if err != nil {
-		return Entry{}, err
+		return forgetResult{}, err
 	}
 	defer release()
 	e, err := deleteByIDLocked(acc, id, cfg)
 	if err != nil {
-		return Entry{}, err
+		return forgetResult{}, err
 	}
 	purgePendingLocked(cfg, id, "")
 	purgeAllProposalsLocked(cfg, e.Namespace, id, e.Content)
-	return e, nil
+	res := forgetResult{entry: e, removed: 1}
+	if sessionKey := acc.Identity.SessionKey(); sessionKey == "" {
+		res.archiveWarning = "conversation archive cleanup skipped: no active IM session"
+	} else {
+		if _, err := conversation.ForgetArchives(sessionKey, e.Content); err != nil {
+			res.archiveWarning = err.Error()
+		}
+	}
+	return res, nil
+}
+
+// ForgetByID deletes an entry, tombstones it and purges staged references to it.
+func ForgetByID(acc Access, id string) (Entry, error) {
+	res, err := forgetByIDDetailed(acc, id)
+	return res.entry, err
 }
 
 // forgetMatchSaveDoc is indirected so tests can simulate a disk failure on a later namespace.
 var forgetMatchSaveDoc = saveDocFile
 
-// ForgetMatch deletes all entries in owned/readable+writable namespaces whose content contains
-// query after normalization and tombstones them. Every matching namespace is permission-checked
-// before any entry is removed, so a permission error cannot leave a partial deletion.
-func ForgetMatch(acc Access, query string) (int, error) {
+// forgetMatchDetailed deletes all matching entries and reports archive cleanup as a non-fatal
+// warning because the M2 deletion has already committed.
+func forgetMatchDetailed(acc Access, query string) (forgetResult, error) {
 	cfg := config.C()
 	if strings.TrimSpace(query) == "" {
-		return 0, errf("forget --match requires non-empty text")
+		return forgetResult{}, errf("forget --match requires non-empty text")
 	}
 	release, err := lockMemory(cfg)
 	if err != nil {
-		return 0, err
+		return forgetResult{}, err
 	}
 	defer release()
 	docs, err := listDocs(cfg)
 	if err != nil {
-		return 0, err
+		return forgetResult{}, err
 	}
 	now := time.Now().UnixMilli()
 	type matchDoc struct {
@@ -1333,7 +1352,7 @@ func ForgetMatch(acc Access, query string) (int, error) {
 			continue
 		}
 		if err := CheckWrite(acc, d.Namespace, cfg); err != nil {
-			return 0, err
+			return forgetResult{}, err
 		}
 		matched = append(matched, matchDoc{path: namespaceFile(d.Namespace, cfg), doc: d})
 	}
@@ -1358,7 +1377,7 @@ func ForgetMatch(acc Access, query string) (int, error) {
 			// entries (the failing namespace's deletions were not saved).
 			purgePendingLocked(cfg, "", query)
 			purgeForgottenProposalsLocked(cfg, removedByNS, query)
-			return total, fmt.Errorf("forget --match partially failed after removing %d entries from %d namespace(s): %w", total, savedNamespaces, err)
+			return forgetResult{removed: total}, fmt.Errorf("forget --match partially failed after removing %d entries from %d namespace(s): %w", total, savedNamespaces, err)
 		}
 		savedNamespaces++
 		total += len(docRemovedIDs)
@@ -1370,7 +1389,25 @@ func ForgetMatch(acc Access, query string) (int, error) {
 		purgePendingLocked(cfg, id, "")
 	}
 	purgeForgottenProposalsLocked(cfg, removedByNS, query)
-	return total, nil
+	res := forgetResult{removed: total}
+	if total > 0 {
+		if sessionKey := acc.Identity.SessionKey(); sessionKey == "" {
+			res.archiveWarning = "conversation archive cleanup skipped: no active IM session"
+		} else {
+			if _, err := conversation.ForgetArchives(sessionKey, query); err != nil {
+				res.archiveWarning = err.Error()
+			}
+		}
+	}
+	return res, nil
+}
+
+// ForgetMatch deletes all entries in owned/readable+writable namespaces whose content contains
+// query after normalization and tombstones them. Every matching namespace is permission-checked
+// before any entry is removed, so a permission error cannot leave a partial deletion.
+func ForgetMatch(acc Access, query string) (int, error) {
+	res, err := forgetMatchDetailed(acc, query)
+	return res.removed, err
 }
 
 // purgeForgottenProposalsLocked removes pending and ended proposals for entries that were

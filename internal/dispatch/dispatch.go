@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"runtime/debug"
@@ -25,8 +26,13 @@ import (
 const dedupWindow = 5 * time.Minute
 
 var (
-	mu   sync.Mutex
-	seen = map[string]time.Time{}
+	mu                  sync.Mutex
+	seen                = map[string]time.Time{}
+	summaryConfigWarned sync.Once
+	summaryClientMu     sync.Mutex
+	summaryClientCfg    *config.Config
+	summaryClient       conversation.Summarizer
+	summaryClientErr    error
 	// chain is the sequential queue: only one task writes to the data directory at a time.
 	chain = make(chan struct{}, 1)
 )
@@ -35,6 +41,20 @@ func init() { chain <- struct{}{} }
 
 func acquire() { <-chain }
 func release() { chain <- struct{}{} }
+
+func getConversationSummarizer() (conversation.Summarizer, error) {
+	cfg := config.C()
+	summaryClientMu.Lock()
+	defer summaryClientMu.Unlock()
+	if summaryClientCfg == cfg {
+		return summaryClient, summaryClientErr
+	}
+	client, err := runner.NewConversationSummarizer()
+	summaryClientCfg = cfg
+	summaryClient = client
+	summaryClientErr = err
+	return client, err
+}
 
 func isDuplicate(id string) bool {
 	if id == "" {
@@ -103,13 +123,34 @@ func appendVisibleTurn(sessionKey, message string, result *runner.Result, status
 	if assistant == "" {
 		return
 	}
-	_ = conversation.AppendTurn(sessionKey, conversation.Turn{
+	err := conversation.AppendTurnAtEpoch(sessionKey, conversation.Turn{
 		TS:        result.Log.StartedAt,
 		Project:   result.Log.Project,
 		Projects:  result.Log.Projects,
 		User:      message,
 		Assistant: assistant,
-	}, config.C().ConversationContextTurns)
+	}, config.C().ConversationContextTurns, result.ConversationEpoch)
+	if err != nil {
+		if !errors.Is(err, conversation.ErrEpochChanged) {
+			fmt.Fprintf(os.Stderr, "[conversation] append failed: %v\n", err)
+		}
+		return
+	}
+	if config.C().ConversationSummaryEnabled {
+		summarizer, err := getConversationSummarizer()
+		if err != nil {
+			summaryConfigWarned.Do(func() {
+				fmt.Fprintf(os.Stderr, "[conversation-summary] disabled: %v\n", err)
+			})
+			return
+		}
+		go func() {
+			if err := conversation.TrySummarize(context.Background(), sessionKey, summarizer); err != nil &&
+				!errors.Is(err, context.Canceled) && !conversation.IsSummaryNoop(err) {
+				fmt.Fprintf(os.Stderr, "[conversation-summary] failed: %v\n", err)
+			}
+		}()
+	}
 }
 
 // Dispatch processes a single user message: dedup, serial execution, validation with one

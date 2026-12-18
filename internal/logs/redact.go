@@ -6,16 +6,19 @@ import (
 )
 
 const (
-	memoryResultPlaceholder   = "[memory tool output redacted]"
-	memoryContextPlaceholder  = "[memory-context redacted]"
-	projectLessonsPlaceholder = "[project-lessons redacted]"
+	memoryResultPlaceholder        = "[memory tool output redacted]"
+	memoryContextPlaceholder       = "[memory-context redacted]"
+	projectLessonsPlaceholder      = "[project-lessons redacted]"
+	conversationSummaryPlaceholder = "[conversation-summary redacted]"
 )
 
 var (
 	memoryContextRe    = regexp.MustCompile(`(?s)<memory-context>.*?</memory-context>`)
 	lessonsRe          = regexp.MustCompile(`(?s)<project-lessons>.*?</project-lessons>`)
+	summaryRe          = regexp.MustCompile(`(?s)<conversation-summary>.*?</conversation-summary>`)
 	openMemoryContext  = regexp.MustCompile(`(?s)<memory-context>.*$`)
 	openProjectLessons = regexp.MustCompile(`(?s)<project-lessons>.*$`)
+	openSummary        = regexp.MustCompile(`(?s)<conversation-summary>.*$`)
 )
 
 // stripInjectedForLog replaces injected memory/project-lessons blocks with placeholders before a
@@ -26,8 +29,10 @@ func stripInjectedForLog(s string) string {
 	}
 	out := memoryContextRe.ReplaceAllString(s, memoryContextPlaceholder)
 	out = lessonsRe.ReplaceAllString(out, projectLessonsPlaceholder)
+	out = summaryRe.ReplaceAllString(out, conversationSummaryPlaceholder)
 	out = openMemoryContext.ReplaceAllString(out, memoryContextPlaceholder)
 	out = openProjectLessons.ReplaceAllString(out, projectLessonsPlaceholder)
+	out = openSummary.ReplaceAllString(out, conversationSummaryPlaceholder)
 	return out
 }
 

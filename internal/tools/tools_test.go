@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/crossoverJie/botler-agent/internal/config"
+	"github.com/crossoverJie/botler-agent/internal/conversation"
 	"github.com/crossoverJie/botler-agent/internal/paths"
 )
 
@@ -169,6 +170,29 @@ func TestClearConversationRequiresIMTaskContext(t *testing.T) {
 		t.Fatalf("expected success for an IM task: %v", err)
 	}
 	SetTaskContext(nil)
+}
+
+func TestClearConversationToolAdvancesTaskEpoch(t *testing.T) {
+	withRoot(t, "cook")
+	cfg := config.C()
+	cfg.ConversationArchiveEnabled = true
+	cfg.ConversationSummaryTriggerTurns = 2
+	cfg.ConversationSummaryKeepTurns = 1
+	if err := conversation.AppendTurn("telegram:dm:epoch", conversation.Turn{TS: 1, User: "u", Assistant: "a"}, 5); err != nil {
+		t.Fatal(err)
+	}
+	task := &TaskContext{ConversationSessionKey: "telegram:dm:epoch", ConversationEpoch: 1}
+	SetTaskContext(task)
+	defer SetTaskContext(nil)
+	if _, err := (clearConversationTool{}).Execute(context.Background(), json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if task.ConversationEpoch != 2 || !task.ConversationReset {
+		t.Fatalf("task context was not advanced: %+v", task)
+	}
+	if snap := conversation.LoadSnapshot("telegram:dm:epoch", 5); snap.Epoch != 2 || len(snap.Recent) != 0 {
+		t.Fatalf("session was not reset: %+v", snap)
+	}
 }
 
 // small helper shared by the run tests.

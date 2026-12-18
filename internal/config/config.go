@@ -92,27 +92,44 @@ type Config struct {
 	FeishuPort              int
 	FeishuAllowFrom         string
 
-	WeChatEnabled            bool
-	WeChatAllowFrom          string
-	WeChatReminderHours      int
-	WeChatImageBatchSeconds  int
-	GitPush                  bool
-	WebUIEnabled             bool
-	WebUIPort                int
-	WebUIHost                string
-	SchedulerEnabled         bool
-	SchedulesFile            string
-	HolidaysFile             string
-	HolidayAPIURL            string
-	LogDir                   string
-	MonitorEnabled           bool
-	MonitorPort              int
-	MaxToolTurns             int
-	ConversationContextOn    bool
-	ConversationContextTurns int
-	ConversationTurnMaxChars int
-	ConversationContextMax   int
-	ConversationDir          string
+	WeChatEnabled                    bool
+	WeChatAllowFrom                  string
+	WeChatReminderHours              int
+	WeChatImageBatchSeconds          int
+	GitPush                          bool
+	WebUIEnabled                     bool
+	WebUIPort                        int
+	WebUIHost                        string
+	SchedulerEnabled                 bool
+	SchedulesFile                    string
+	HolidaysFile                     string
+	HolidayAPIURL                    string
+	LogDir                           string
+	MonitorEnabled                   bool
+	MonitorPort                      int
+	MaxToolTurns                     int
+	ConversationContextOn            bool
+	ConversationContextTurns         int
+	ConversationTurnMaxChars         int
+	ConversationContextMax           int
+	ConversationDir                  string
+	ConversationV2Dir                string
+	ConversationArchiveEnabled       bool
+	ConversationArchiveRetention     time.Duration
+	ConversationArchiveSessionMax    int64
+	ConversationArchiveTotalMax      int64
+	ConversationArchiveSegmentMax    int64
+	ConversationArchiveSegmentMaxAge time.Duration
+	ConversationArchiveCleanupEvery  time.Duration
+	ConversationSummaryEnabled       bool
+	ConversationSummaryProvider      string
+	ConversationSummaryModel         string
+	ConversationSummaryTriggerTurns  int
+	ConversationSummaryKeepTurns     int
+	ConversationSummaryMaxChars      int
+	ConversationSummaryInputMaxChars int
+	ConversationSummaryTimeout       time.Duration
+	ConversationSummaryRetryBackoff  time.Duration
 
 	MemoryDir                 string
 	MemoryInjectMaxChars      int
@@ -203,45 +220,62 @@ func ParseDotEnv(path string) {
 func Load() *Config {
 	ParseDotEnv(filepath.Join(UserConfigDir(), ".env"))
 	c := &Config{
-		DataRoot:                 os.Getenv("DATA_ROOT"),
-		Provider:                 envOr("PI_PROVIDER", "anthropic"),
-		Model:                    envOr("PI_MODEL", "claude-sonnet-4-5"),
-		MaxRetries:               envNonNegativeInt("LLM_MAX_RETRIES", 2),
-		RetryBaseDelay:           time.Duration(envPositiveInt("LLM_RETRY_BASE_MS", 1000)) * time.Millisecond,
-		RetryMaxDelay:            time.Duration(envPositiveInt("LLM_RETRY_MAX_MS", 15000)) * time.Millisecond,
-		RetryBudget:              time.Duration(envNonNegativeInt("LLM_RETRY_BUDGET_SECONDS", 0)) * time.Second,
-		RequestTimeout:           time.Duration(envNonNegativeInt("LLM_REQUEST_TIMEOUT_SECONDS", 0)) * time.Second,
-		FallbackEnabled:          os.Getenv("LLM_FALLBACK_ENABLED") != "0",
-		RetryNotify:              parseRetryNotify(os.Getenv("LLM_RETRY_NOTIFY")),
-		TelegramToken:            os.Getenv("TELEGRAM_BOT_TOKEN"),
-		TelegramAllowFrom:        os.Getenv("TELEGRAM_ALLOW_FROM"),
-		FeishuAppID:              os.Getenv("FEISHU_APP_ID"),
-		FeishuAppSecret:          os.Getenv("FEISHU_APP_SECRET"),
-		FeishuVerificationToken:  os.Getenv("FEISHU_VERIFICATION_TOKEN"),
-		FeishuEncryptKey:         os.Getenv("FEISHU_ENCRYPT_KEY"),
-		FeishuPort:               envInt("FEISHU_PORT", 3000),
-		FeishuAllowFrom:          os.Getenv("FEISHU_ALLOW_FROM"),
-		WeChatEnabled:            os.Getenv("WECHAT_ENABLED") == "1",
-		WeChatAllowFrom:          os.Getenv("WECHAT_ALLOW_FROM"),
-		WeChatReminderHours:      parseWeChatReminderHours(),
-		WeChatImageBatchSeconds:  parseWeChatImageBatchSeconds(),
-		GitPush:                  os.Getenv("GIT_PUSH") == "1",
-		WebUIEnabled:             os.Getenv("WEBUI_ENABLED") == "1",
-		WebUIPort:                envInt("WEBUI_PORT", 8900),
-		WebUIHost:                envOr("WEBUI_HOST", "127.0.0.1"),
-		SchedulerEnabled:         os.Getenv("SCHEDULER_ENABLED") == "1",
-		SchedulesFile:            envOr("BOTLER_SCHEDULES_FILE", filepath.Join(UserConfigDir(), "schedules.json")),
-		HolidaysFile:             envOr("BOTLER_HOLIDAYS_FILE", filepath.Join(UserConfigDir(), "holidays.json")),
-		HolidayAPIURL:            envOr("BOTLER_HOLIDAY_API_URL", "https://raw.githubusercontent.com/NateScarlet/holiday-cn/master/{year}.json"),
-		LogDir:                   envOr("BOTLER_LOG_DIR", filepath.Join(UserConfigDir(), "task-logs")),
-		MonitorEnabled:           os.Getenv("MONITOR_ENABLED") != "0",
-		MonitorPort:              parseMonitorPort(),
-		MaxToolTurns:             parseMaxToolTurns(),
-		ConversationContextOn:    os.Getenv("CONVERSATION_CONTEXT_ENABLED") != "0",
-		ConversationContextTurns: parseConversationContextTurns(),
-		ConversationTurnMaxChars: parseConversationTurnMaxChars(),
-		ConversationContextMax:   parseConversationContextMaxChars(),
-		ConversationDir:          filepath.Join(UserConfigDir(), "conversations"),
+		DataRoot:                         os.Getenv("DATA_ROOT"),
+		Provider:                         envOr("PI_PROVIDER", "anthropic"),
+		Model:                            envOr("PI_MODEL", "claude-sonnet-4-5"),
+		MaxRetries:                       envNonNegativeInt("LLM_MAX_RETRIES", 2),
+		RetryBaseDelay:                   time.Duration(envPositiveInt("LLM_RETRY_BASE_MS", 1000)) * time.Millisecond,
+		RetryMaxDelay:                    time.Duration(envPositiveInt("LLM_RETRY_MAX_MS", 15000)) * time.Millisecond,
+		RetryBudget:                      time.Duration(envNonNegativeInt("LLM_RETRY_BUDGET_SECONDS", 0)) * time.Second,
+		RequestTimeout:                   time.Duration(envNonNegativeInt("LLM_REQUEST_TIMEOUT_SECONDS", 0)) * time.Second,
+		FallbackEnabled:                  os.Getenv("LLM_FALLBACK_ENABLED") != "0",
+		RetryNotify:                      parseRetryNotify(os.Getenv("LLM_RETRY_NOTIFY")),
+		TelegramToken:                    os.Getenv("TELEGRAM_BOT_TOKEN"),
+		TelegramAllowFrom:                os.Getenv("TELEGRAM_ALLOW_FROM"),
+		FeishuAppID:                      os.Getenv("FEISHU_APP_ID"),
+		FeishuAppSecret:                  os.Getenv("FEISHU_APP_SECRET"),
+		FeishuVerificationToken:          os.Getenv("FEISHU_VERIFICATION_TOKEN"),
+		FeishuEncryptKey:                 os.Getenv("FEISHU_ENCRYPT_KEY"),
+		FeishuPort:                       envInt("FEISHU_PORT", 3000),
+		FeishuAllowFrom:                  os.Getenv("FEISHU_ALLOW_FROM"),
+		WeChatEnabled:                    os.Getenv("WECHAT_ENABLED") == "1",
+		WeChatAllowFrom:                  os.Getenv("WECHAT_ALLOW_FROM"),
+		WeChatReminderHours:              parseWeChatReminderHours(),
+		WeChatImageBatchSeconds:          parseWeChatImageBatchSeconds(),
+		GitPush:                          os.Getenv("GIT_PUSH") == "1",
+		WebUIEnabled:                     os.Getenv("WEBUI_ENABLED") == "1",
+		WebUIPort:                        envInt("WEBUI_PORT", 8900),
+		WebUIHost:                        envOr("WEBUI_HOST", "127.0.0.1"),
+		SchedulerEnabled:                 os.Getenv("SCHEDULER_ENABLED") == "1",
+		SchedulesFile:                    envOr("BOTLER_SCHEDULES_FILE", filepath.Join(UserConfigDir(), "schedules.json")),
+		HolidaysFile:                     envOr("BOTLER_HOLIDAYS_FILE", filepath.Join(UserConfigDir(), "holidays.json")),
+		HolidayAPIURL:                    envOr("BOTLER_HOLIDAY_API_URL", "https://raw.githubusercontent.com/NateScarlet/holiday-cn/master/{year}.json"),
+		LogDir:                           envOr("BOTLER_LOG_DIR", filepath.Join(UserConfigDir(), "task-logs")),
+		MonitorEnabled:                   os.Getenv("MONITOR_ENABLED") != "0",
+		MonitorPort:                      parseMonitorPort(),
+		MaxToolTurns:                     parseMaxToolTurns(),
+		ConversationContextOn:            os.Getenv("CONVERSATION_CONTEXT_ENABLED") != "0",
+		ConversationContextTurns:         parseConversationContextTurns(),
+		ConversationTurnMaxChars:         parseConversationTurnMaxChars(),
+		ConversationContextMax:           parseConversationContextMaxChars(),
+		ConversationDir:                  filepath.Join(UserConfigDir(), "conversations"),
+		ConversationV2Dir:                filepath.Join(UserConfigDir(), "conversations-v2"),
+		ConversationArchiveEnabled:       os.Getenv("CONVERSATION_ARCHIVE_ENABLED") == "1",
+		ConversationArchiveRetention:     envDurationOr("CONVERSATION_ARCHIVE_RETENTION", 720*time.Hour),
+		ConversationArchiveSessionMax:    envPositiveInt64("CONVERSATION_ARCHIVE_SESSION_MAX_BYTES", 20<<20),
+		ConversationArchiveTotalMax:      envPositiveInt64("CONVERSATION_ARCHIVE_TOTAL_MAX_BYTES", 200<<20),
+		ConversationArchiveSegmentMax:    envPositiveInt64("CONVERSATION_ARCHIVE_SEGMENT_MAX_BYTES", 2<<20),
+		ConversationArchiveSegmentMaxAge: envDurationOr("CONVERSATION_ARCHIVE_SEGMENT_MAX_AGE", 24*time.Hour),
+		ConversationArchiveCleanupEvery:  envDurationOr("CONVERSATION_ARCHIVE_CLEANUP_INTERVAL", time.Hour),
+		ConversationSummaryEnabled:       os.Getenv("CONVERSATION_SUMMARY_ENABLED") == "1",
+		ConversationSummaryProvider:      os.Getenv("CONVERSATION_SUMMARY_PROVIDER"),
+		ConversationSummaryModel:         os.Getenv("CONVERSATION_SUMMARY_MODEL"),
+		ConversationSummaryTriggerTurns:  envPositiveInt("CONVERSATION_SUMMARY_TRIGGER_TURNS", 12),
+		ConversationSummaryKeepTurns:     envNonNegativeInt("CONVERSATION_SUMMARY_KEEP_TURNS", 5),
+		ConversationSummaryMaxChars:      envPositiveInt("CONVERSATION_SUMMARY_MAX_CHARS", 1200),
+		ConversationSummaryInputMaxChars: envPositiveInt("CONVERSATION_SUMMARY_INPUT_MAX_CHARS", 8000),
+		ConversationSummaryTimeout:       envDurationOr("CONVERSATION_SUMMARY_TIMEOUT", 30*time.Second),
+		ConversationSummaryRetryBackoff:  envDurationOr("CONVERSATION_SUMMARY_RETRY_BACKOFF", 10*time.Minute),
 
 		MemoryDir:                 envOr("MEMORY_DIR", filepath.Join(UserConfigDir(), "memory")),
 		MemoryInjectMaxChars:      envPositiveInt("MEMORY_INJECT_MAX_CHARS", 1500),
@@ -257,6 +291,15 @@ func Load() *Config {
 		MemoryProposalMaxPending:  envPositiveInt("MEMORY_PROPOSAL_MAX_PENDING", 100),
 		MemoryProposalTTL:         envDurationOr("MEMORY_PROPOSAL_TTL", 336*time.Hour),
 		MemoryProposalRetention:   envDurationOr("MEMORY_PROPOSAL_RETENTION", 720*time.Hour),
+	}
+	if c.ConversationSummaryKeepTurns >= c.ConversationSummaryTriggerTurns {
+		clamped := c.ConversationSummaryTriggerTurns - 1
+		if clamped < 0 {
+			clamped = 0
+		}
+		warnf("CONVERSATION_SUMMARY_KEEP_TURNS=%d must be less than CONVERSATION_SUMMARY_TRIGGER_TURNS=%d; using %d",
+			c.ConversationSummaryKeepTurns, c.ConversationSummaryTriggerTurns, clamped)
+		c.ConversationSummaryKeepTurns = clamped
 	}
 	c.CustomProviders = buildCustomProviders(c.Provider)
 	return c
@@ -313,6 +356,18 @@ func envDurationOr(key string, def time.Duration) time.Duration {
 		return def
 	}
 	return d
+}
+
+func envPositiveInt64(key string, def int64) int64 {
+	raw, ok := os.LookupEnv(key)
+	if !ok || strings.TrimSpace(raw) == "" {
+		return def
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+	if err != nil || n <= 0 {
+		return def
+	}
+	return n
 }
 
 func parseRetryNotify(v string) RetryNotifyMode {

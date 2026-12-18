@@ -12,7 +12,7 @@ func TestCollectRedactsMemoryInjectedBlocksAndToolPayloads(t *testing.T) {
 	args := json.RawMessage(`{"scope":"global","operations":[{"action":"add","content":"secret-fact"}]}`)
 	log := CollectTaskLog(CollectInput{
 		ID: "1", TaskID: "1", Phase: PhaseExecute, Source: "telegram",
-		SystemPrompt: "base\n<memory-context>\nsecret memory\n</memory-context>\n<project-lessons>\nsecret lesson\n</project-lessons>\ntail",
+		SystemPrompt: "base\n<conversation-summary>\nsecret summary\n</conversation-summary>\n<memory-context>\nsecret memory\n</memory-context>\n<project-lessons>\nsecret lesson\n</project-lessons>\ntail",
 		Messages: []agentrt.Message{
 			{Role: agentrt.RoleUser, Timestamp: 1, Parts: []agentrt.Part{{Type: agentrt.PartText, Text: "remember"}}},
 			{Role: agentrt.RoleAssistant, Timestamp: 2, StopReason: agentrt.StopStop,
@@ -23,19 +23,20 @@ func TestCollectRedactsMemoryInjectedBlocksAndToolPayloads(t *testing.T) {
 			{Role: agentrt.RoleAssistant, Timestamp: 4, StopReason: agentrt.StopStop,
 				Parts: []agentrt.Part{{Type: agentrt.PartText, Text: "done"}}},
 		},
-		RoutingCandidates: []string{"cook"}, RoutingPrompt: "route <memory-context>secret route</memory-context>",
+		RoutingCandidates: []string{"cook"}, RoutingPrompt: "route <conversation-summary>secret route</conversation-summary>",
 	})
 	raw, _ := json.Marshal(log)
 	text := string(raw)
-	for _, secret := range []string{"secret-fact", "secret memory", "secret lesson", "secret route", "Staged secret"} {
+	for _, secret := range []string{"secret-fact", "secret summary", "secret memory", "secret lesson", "secret route", "Staged secret"} {
 		if strings.Contains(text, secret) {
 			t.Fatalf("task log leaked %q: %s", secret, text)
 		}
 	}
-	if !strings.Contains(log.SystemPrompt, memoryContextPlaceholder) || !strings.Contains(log.SystemPrompt, projectLessonsPlaceholder) {
+	if !strings.Contains(log.SystemPrompt, memoryContextPlaceholder) || !strings.Contains(log.SystemPrompt, projectLessonsPlaceholder) ||
+		!strings.Contains(log.SystemPrompt, conversationSummaryPlaceholder) {
 		t.Fatalf("expected placeholders in system prompt: %q", log.SystemPrompt)
 	}
-	if log.Routing == nil || !strings.Contains(log.Routing.Prompt, memoryContextPlaceholder) {
+	if log.Routing == nil || !strings.Contains(log.Routing.Prompt, conversationSummaryPlaceholder) {
 		t.Fatalf("routing prompt not redacted: %+v", log.Routing)
 	}
 	if len(log.Tools) != 1 || log.Tools[0].Name != "memory" {

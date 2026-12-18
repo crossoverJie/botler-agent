@@ -1,6 +1,6 @@
-// Package conversation stores the shared recent-visible-turn window for the IM session
-// (~/.botler-agent/conversations/im.json). Only user-visible text is kept: no thinking, no tool
-// calls, no tool results.
+// Package conversation stores isolated, user-visible IM conversation context. The default keeps
+// a bounded recent-turn window; enabling the archive adds append-only segmented history and
+// derived rolling summaries without copying hidden thinking, tool calls or tool results.
 package conversation
 
 import (
@@ -27,11 +27,16 @@ const LegacyFileName = "legacy-im.json"
 
 // Turn is one user-visible exchange.
 type Turn struct {
-	TS        int64    `json:"ts"`
-	Project   *string  `json:"project"`
-	Projects  []string `json:"projects"`
-	User      string   `json:"user"`
-	Assistant string   `json:"assistant"`
+	TS            int64    `json:"ts"`
+	Project       *string  `json:"project"`
+	Projects      []string `json:"projects"`
+	User          string   `json:"user"`
+	Assistant     string   `json:"assistant"`
+	ID            string   `json:"id,omitempty"`
+	Seq           uint64   `json:"seq,omitempty"`
+	Epoch         uint64   `json:"epoch,omitempty"`
+	UserOriginal  int      `json:"user_original_chars,omitempty"`
+	ReplyOriginal int      `json:"assistant_original_chars,omitempty"`
 }
 
 var sessionKeyRe = regexp.MustCompile(`^[a-zA-Z0-9_:-]+$`)
@@ -66,6 +71,14 @@ func truncate(s string, n int) string {
 }
 
 func normalizeTurn(t Turn) (Turn, bool) {
+	userOriginal := t.UserOriginal
+	if userOriginal <= 0 {
+		userOriginal = len([]rune(t.User))
+	}
+	assistantOriginal := t.ReplyOriginal
+	if assistantOriginal <= 0 {
+		assistantOriginal = len([]rune(t.Assistant))
+	}
 	user := truncate(t.User, config.C().ConversationTurnMaxChars)
 	assistant := truncate(t.Assistant, config.C().ConversationTurnMaxChars)
 	if user == "" && assistant == "" {
@@ -78,7 +91,11 @@ func normalizeTurn(t Turn) (Turn, bool) {
 	if projects == nil {
 		projects = []string{}
 	}
-	return Turn{TS: t.TS, Project: t.Project, Projects: projects, User: user, Assistant: assistant}, true
+	return Turn{
+		TS: t.TS, Project: t.Project, Projects: projects, User: user, Assistant: assistant,
+		ID: t.ID, Seq: t.Seq, Epoch: t.Epoch,
+		UserOriginal: userOriginal, ReplyOriginal: assistantOriginal,
+	}, true
 }
 
 type fileShape struct {
@@ -116,71 +133,13 @@ func readTurns(sessionKey string) []Turn {
 
 // LoadRecentTurns returns the newest maxTurns turns, oldest first.
 func LoadRecentTurns(sessionKey string, maxTurns int) []Turn {
-	if maxTurns <= 0 {
-		return nil
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	turns := readTurns(sessionKey)
-	if len(turns) > maxTurns {
-		turns = turns[len(turns)-maxTurns:]
-	}
-	return turns
+	return LoadSnapshot(sessionKey, maxTurns).Recent
 }
 
 // AppendTurn appends a normalized turn and keeps only the newest maxTurns entries.
 // Failures never break the dispatch flow (they are logged only).
 func AppendTurn(sessionKey string, turn Turn, maxTurns int) error {
-	if maxTurns <= 0 {
-		return nil
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	normalized, ok := normalizeTurn(turn)
-	if !ok {
-		return nil
-	}
-	file, err := sessionFile(sessionKey)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(config.C().ConversationDir, 0o700); err != nil {
-		return err
-	}
-	// Cross-process lock: the background service and a one-shot `botler "..."` CLI may append to
-	// the same conversation file concurrently.
-	release, err := lockConversation()
-	if err != nil {
-		return err
-	}
-	defer release()
-	turns := append(readTurns(sessionKey), normalized)
-	if len(turns) > maxTurns {
-		turns = turns[len(turns)-maxTurns:]
-	}
-	body, err := json.MarshalIndent(map[string]any{"turns": turns}, "", "  ")
-	if err != nil {
-		return err
-	}
-	body = append(body, '\n')
-	tmp := file + ".tmp"
-	if err := os.WriteFile(tmp, body, 0o600); err != nil {
-		return err
-	}
-	if err := syncFile(tmp); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, file); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	// v1 does not fsync the directory; we do (D-8 in the design doc), which is strictly safer.
-	if dir, err := os.Open(config.C().ConversationDir); err == nil {
-		_ = dir.Sync()
-		_ = dir.Close()
-	}
-	return nil
+	return AppendTurnAtEpoch(sessionKey, turn, maxTurns, 0)
 }
 
 func syncFile(path string) error {
@@ -192,19 +151,10 @@ func syncFile(path string) error {
 	return f.Sync()
 }
 
-// ClearSession removes a conversation session file (best effort).
+// ClearSession starts a new injectable epoch (or removes the legacy window when v2 is disabled).
 func ClearSession(sessionKey string) {
-	mu.Lock()
-	defer mu.Unlock()
-	file, err := sessionFile(sessionKey)
-	if err != nil {
-		return
-	}
-	if release, lockErr := lockConversation(); lockErr == nil {
-		defer release()
-	}
-	if err := os.Remove(file); err != nil && !os.IsNotExist(err) {
-		warnf("[conversation] clearSession failed: %v", err)
+	if _, err := ResetSession(sessionKey); err != nil {
+		warnf("[conversation] resetSession failed: %v", err)
 	}
 }
 

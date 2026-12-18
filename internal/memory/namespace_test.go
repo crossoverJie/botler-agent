@@ -17,9 +17,12 @@ func setupMemoryConfig(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	conversationRoot := t.TempDir()
 	config.Set(&config.Config{
 		DataRoot:               root,
 		MemoryDir:              filepath.Join(t.TempDir(), "memory"),
+		ConversationDir:        filepath.Join(conversationRoot, "conversations"),
+		ConversationV2Dir:      filepath.Join(conversationRoot, "conversations-v2"),
 		MemoryInjectMaxChars:   1500,
 		MemoryPersonalMaxChars: 400,
 		MemoryProjectMaxChars:  400,
