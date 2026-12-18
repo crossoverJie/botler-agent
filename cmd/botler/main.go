@@ -25,6 +25,7 @@ import (
 	"github.com/crossoverJie/botler-agent/internal/memory"
 	"github.com/crossoverJie/botler-agent/internal/monitor"
 	"github.com/crossoverJie/botler-agent/internal/paths"
+	"github.com/crossoverJie/botler-agent/internal/reflection"
 	"github.com/crossoverJie/botler-agent/internal/runner"
 	"github.com/crossoverJie/botler-agent/internal/scheduler"
 	"github.com/crossoverJie/botler-agent/internal/version"
@@ -83,6 +84,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "[main] conversation archive cleanup failed: %v\n", err)
 	}
 	runner.ValidateConversationSummaryConfig()
+	reflection.ValidateConfig()
 
 	// CLI management: `botler memory ...` uses the same command layer as /memory in chat.
 	if len(args) > 0 && args[0] == "memory" {

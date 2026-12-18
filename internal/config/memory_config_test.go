@@ -7,7 +7,19 @@ import (
 )
 
 func TestMemoryConfigDefaults(t *testing.T) {
-	withEnv(t, map[string]string{})
+	withEnv(t, map[string]string{
+		"MEMORY_REFLECTION_ENABLED":           "",
+		"MEMORY_REFLECTION_PROVIDER":          "",
+		"MEMORY_REFLECTION_MODEL":             "",
+		"MEMORY_REFLECTION_TIMEOUT":           "",
+		"MEMORY_REFLECTION_MAX_CANDIDATES":    "",
+		"MEMORY_REFLECTION_SESSION_COOLDOWN":  "",
+		"MEMORY_REFLECTION_DAILY_BUDGET":      "",
+		"MEMORY_REFLECTION_PERIODIC_EVERY":    "",
+		"MEMORY_REFLECTION_NOTIFY":            "",
+		"MEMORY_REFLECTION_RESULT_TTL":        "",
+		"MEMORY_REFLECTION_RESULT_CACHE_SIZE": "",
+	})
 	c := Load()
 	if c.MemoryInjectMaxChars != 1500 {
 		t.Fatalf("MemoryInjectMaxChars = %d", c.MemoryInjectMaxChars)
@@ -27,23 +39,43 @@ func TestMemoryConfigDefaults(t *testing.T) {
 	if c.MemoryProposalMaxPending != 100 || c.MemoryProposalTTL != 336*time.Hour || c.MemoryProposalRetention != 720*time.Hour {
 		t.Fatalf("proposal defaults = %d / %s / %s", c.MemoryProposalMaxPending, c.MemoryProposalTTL, c.MemoryProposalRetention)
 	}
+	if c.MemoryReflectionEnabled || c.MemoryReflectionNotify || c.MemoryReflectionProvider != "" || c.MemoryReflectionModel != "" {
+		t.Fatalf("reflection must default off without a dedicated model: %+v", c)
+	}
+	if c.MemoryReflectionTimeout != 20*time.Second || c.MemoryReflectionMaxCandidates != 3 ||
+		c.MemoryReflectionSessionCooldown != 10*time.Minute || c.MemoryReflectionDailyBudget != 50 ||
+		c.MemoryReflectionPeriodicEvery != 0 || c.MemoryReflectionResultTTL != 10*time.Minute ||
+		c.MemoryReflectionResultCacheSize != 128 {
+		t.Fatalf("reflection defaults are wrong: %+v", c)
+	}
 }
 
 func TestMemoryConfigParsing(t *testing.T) {
 	withEnv(t, map[string]string{
-		"MEMORY_INJECT_MAX_CHARS":       "2000",
-		"MEMORY_PERSONAL_MAX_CHARS":     "500",
-		"MEMORY_PROJECT_MAX_CHARS":      "300",
-		"MEMORY_GLOBAL_MAX_CHARS":       "150",
-		"MEMORY_ROUTE_GLOBAL_MAX_CHARS": "250",
-		"MEMORY_RECALL_MAX_CHARS":       "450",
-		"PROJECT_LESSONS_MAX_CHARS":     "900",
-		"MEMORY_GROUP_WRITE":            "1",
-		"MEMORY_STRICT_LOG":             "1",
-		"MEMORY_PRINCIPAL_ALIASES":      "telegram:42=owner, wechat:wxid_a=owner, badentry",
-		"MEMORY_PROPOSAL_MAX_PENDING":   "5",
-		"MEMORY_PROPOSAL_TTL":           "24h",
-		"MEMORY_PROPOSAL_RETENTION":     "48h",
+		"MEMORY_INJECT_MAX_CHARS":             "2000",
+		"MEMORY_PERSONAL_MAX_CHARS":           "500",
+		"MEMORY_PROJECT_MAX_CHARS":            "300",
+		"MEMORY_GLOBAL_MAX_CHARS":             "150",
+		"MEMORY_ROUTE_GLOBAL_MAX_CHARS":       "250",
+		"MEMORY_RECALL_MAX_CHARS":             "450",
+		"PROJECT_LESSONS_MAX_CHARS":           "900",
+		"MEMORY_GROUP_WRITE":                  "1",
+		"MEMORY_STRICT_LOG":                   "1",
+		"MEMORY_PRINCIPAL_ALIASES":            "telegram:42=owner, wechat:wxid_a=owner, badentry",
+		"MEMORY_PROPOSAL_MAX_PENDING":         "5",
+		"MEMORY_PROPOSAL_TTL":                 "24h",
+		"MEMORY_PROPOSAL_RETENTION":           "48h",
+		"MEMORY_REFLECTION_ENABLED":           "1",
+		"MEMORY_REFLECTION_PROVIDER":          "reflect",
+		"MEMORY_REFLECTION_MODEL":             "small",
+		"MEMORY_REFLECTION_TIMEOUT":           "5s",
+		"MEMORY_REFLECTION_MAX_CANDIDATES":    "2",
+		"MEMORY_REFLECTION_SESSION_COOLDOWN":  "3m",
+		"MEMORY_REFLECTION_DAILY_BUDGET":      "7",
+		"MEMORY_REFLECTION_PERIODIC_EVERY":    "4",
+		"MEMORY_REFLECTION_NOTIFY":            "1",
+		"MEMORY_REFLECTION_RESULT_TTL":        "2m",
+		"MEMORY_REFLECTION_RESULT_CACHE_SIZE": "16",
 	})
 	c := Load()
 	if c.MemoryInjectMaxChars != 2000 || c.MemoryPersonalMaxChars != 500 || c.MemoryProjectMaxChars != 300 ||
@@ -62,6 +94,13 @@ func TestMemoryConfigParsing(t *testing.T) {
 	}
 	if c.MemoryProposalMaxPending != 5 || c.MemoryProposalTTL != 24*time.Hour || c.MemoryProposalRetention != 48*time.Hour {
 		t.Fatalf("proposal config not parsed: %d / %s / %s", c.MemoryProposalMaxPending, c.MemoryProposalTTL, c.MemoryProposalRetention)
+	}
+	if !c.MemoryReflectionEnabled || !c.MemoryReflectionNotify || c.MemoryReflectionProvider != "reflect" ||
+		c.MemoryReflectionModel != "small" || c.MemoryReflectionTimeout != 5*time.Second ||
+		c.MemoryReflectionMaxCandidates != 2 || c.MemoryReflectionSessionCooldown != 3*time.Minute ||
+		c.MemoryReflectionDailyBudget != 7 || c.MemoryReflectionPeriodicEvery != 4 ||
+		c.MemoryReflectionResultTTL != 2*time.Minute || c.MemoryReflectionResultCacheSize != 16 {
+		t.Fatalf("reflection config not parsed: %+v", c)
 	}
 	// Invalid values fall back to defaults.
 	withEnv(t, map[string]string{"MEMORY_INJECT_MAX_CHARS": "abc", "MEMORY_PERSONAL_MAX_CHARS": "-1"})

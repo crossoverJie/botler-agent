@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/crossoverJie/botler-agent/internal/memory"
 	"github.com/crossoverJie/botler-agent/internal/monitor"
 	"github.com/crossoverJie/botler-agent/internal/paths"
+	"github.com/crossoverJie/botler-agent/internal/reflection"
 	"github.com/crossoverJie/botler-agent/internal/runner"
 	"github.com/crossoverJie/botler-agent/internal/safety"
 	"github.com/crossoverJie/botler-agent/internal/tools"
@@ -183,6 +185,7 @@ func Dispatch(ctx context.Context, message string, opts Options) (dispatchResult
 
 	monitor.MarkStarted()
 	var result *runner.Result
+	var healResult *runner.Result
 	finalStatus := logs.StatusSuccess
 	out := func(text string, images []string, status logs.TaskStatus) Result {
 		if images == nil {
@@ -190,6 +193,21 @@ func Dispatch(ctx context.Context, message string, opts Options) (dispatchResult
 		}
 		return Result{Text: text, Images: images, Status: status}
 	}
+	// Runs after the accounting defer (and after panic recovery has finalized the result), so
+	// reflection prepares a completion only for a successful, real IM task.
+	defer func() {
+		defer func() {
+			if recover() != nil {
+				dispatchResult.Delivery = nil
+			}
+		}()
+		if dispatchResult.Delivery != nil {
+			return
+		}
+		dispatchResult.Delivery = prepareReflectionCompletion(
+			taskID, finalStatus, message, opts, result, healResult, dispatchResult.Text,
+		)
+	}()
 	defer func() {
 		appendVisibleTurn(sessionKey, message, result, finalStatus)
 		monitor.MarkFinished()
@@ -311,6 +329,7 @@ func Dispatch(ctx context.Context, message string, opts Options) (dispatchResult
 			ProjectsHint: log.Projects,
 			Identity:     opts.Identity,
 		})
+		healResult = heal
 		if healErr != nil {
 			// v1 runs the retry inside the same try/catch, so a thrown retry surfaces as a task
 			// error rather than a validation failure.
@@ -531,4 +550,96 @@ func trimSpace(s string) string {
 		end--
 	}
 	return s[start:end]
+}
+
+func soleRealProject(res *runner.Result) string {
+	if res == nil || res.Log == nil {
+		return ""
+	}
+	project := ""
+	for _, name := range res.Log.Projects {
+		if strings.HasPrefix(name, "__") {
+			continue
+		}
+		if project != "" {
+			return ""
+		}
+		project = name
+	}
+	return project
+}
+
+func prepareReflectionCompletion(
+	taskID string,
+	status logs.TaskStatus,
+	message string,
+	opts Options,
+	run, heal *runner.Result,
+	reply string,
+) *reflection.Delivery {
+	if status != logs.StatusSuccess && status != logs.StatusAutoFixed {
+		return nil
+	}
+	if run == nil || !run.ExecutionOK {
+		return nil
+	}
+	if memory.ClassifyIntent(message, len(opts.InboundImages) > 0) != memory.IntentNone {
+		return nil
+	}
+	if onlyToolCalled(run, "clear_conversation_context") {
+		return nil
+	}
+	observations := append([]runner.RunObservation(nil), run.RunObservations...)
+	if heal != nil {
+		observations = append(observations, heal.RunObservations...)
+	}
+	recovered := reflection.RunFailedThenSucceeded(observations)
+	autoFixed := status == logs.StatusAutoFixed
+	outcome := reflection.OutcomeSuccess
+	switch {
+	case autoFixed:
+		outcome = reflection.OutcomeAutoFixed
+	case recovered:
+		outcome = reflection.OutcomeScriptRecover
+	}
+	var signals []reflection.Signal
+	if reflection.IsUserCorrection(message) {
+		signals = append(signals, reflection.SignalUserCorrection)
+	}
+	if autoFixed {
+		signals = append(signals, reflection.SignalAutoFixed)
+	}
+	if recovered {
+		signals = append(signals, reflection.SignalRunFailedThenSucceed)
+	}
+	var attachments []string
+	if len(opts.InboundImages) > 0 || len(run.Images) > 0 || (heal != nil && len(heal.Images) > 0) {
+		attachments = []string{"image"}
+	}
+	return reflection.RecordCompletion(reflection.RecordInput{
+		TaskID:          taskID,
+		SessionKey:      opts.Identity.SessionKey(),
+		Source:          opts.Source,
+		Identity:        opts.Identity,
+		Project:         soleRealProject(run),
+		UserText:        message,
+		ReplyText:       reply,
+		Outcome:         outcome,
+		BaseSignals:     signals,
+		RunObservations: observations,
+		AttachmentTypes: attachments,
+		Recipient:       opts.Recipient,
+	}, config.C())
+}
+
+func onlyToolCalled(res *runner.Result, name string) bool {
+	if res == nil || res.Log == nil || len(res.Log.Tools) == 0 {
+		return false
+	}
+	for _, tool := range res.Log.Tools {
+		if tool.Name != name {
+			return false
+		}
+	}
+	return true
 }

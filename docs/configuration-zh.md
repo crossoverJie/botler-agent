@@ -241,3 +241,16 @@
 | `MEMORY_PROPOSAL_TTL` | 待审提案有效期，超过后转为 `expired`（默认 `336h`） |
 | `MEMORY_PROPOSAL_RETENTION` | 已结束提案记录的保留期（默认 `720h`） |
 | `MEMORY_DIR` | 记忆存储目录（默认 `~/.botler-agent/memory/`，不在 `DATA_ROOT` 内） |
+| `MEMORY_REFLECTION_ENABLED` | `=1` 开启已成功交付私聊任务的交付后反思 |
+| `MEMORY_REFLECTION_PROVIDER` | 反思专用 provider；provider 与 model 必须同时配置 |
+| `MEMORY_REFLECTION_MODEL` | 反思专用模型；不会回退到 `PI_*` |
+| `MEMORY_REFLECTION_TIMEOUT` | 单次反思模型调用超时（默认 `20s`） |
+| `MEMORY_REFLECTION_MAX_CANDIDATES` | 单次反思最多接受的候选数（默认 `3`） |
+| `MEMORY_REFLECTION_SESSION_COOLDOWN` | 同一会话的反思冷却时间（默认 `10m`） |
+| `MEMORY_REFLECTION_DAILY_BUDGET` | 每日反思模型调用上限；`0` 表示不设日上限但不改变总开关（默认 `50`） |
+| `MEMORY_REFLECTION_PERIODIC_EVERY` | 每 N 个合格完成任务抽样反思；`0` 关闭周期抽样 |
+| `MEMORY_REFLECTION_NOTIFY` | `=1` 时在创建新待审提案后发送只含数量的提示 |
+| `MEMORY_REFLECTION_RESULT_TTL` | 交付后进程内完成结果的等待上限（默认 `10m`） |
+| `MEMORY_REFLECTION_RESULT_CACHE_SIZE` | 进程内已交付完成结果的最大条目数（默认 `128`） |
+
+开启 `MEMORY_REFLECTION_ENABLED=1` 后，反思会把有界 JSON 快照发送给专用的 `MEMORY_REFLECTION_PROVIDER` / `MEMORY_REFLECTION_MODEL`。快照可能包含 `user_text` 和 `reply_text`（各自最多截断到 4000 rune）、不透明身份引用、项目/触发信号/结果/任务元数据、附件类型以及不含正文的运行结果；序列化后的快照上限为 8000 字符。快照不包含系统提示词、注入记忆、完整工具参数/结果、脚本 stderr、隐藏思考或会话归档。反思 provider 可以与 `PI_PROVIDER` 不同，开启前请确认其隐私与计费条款。

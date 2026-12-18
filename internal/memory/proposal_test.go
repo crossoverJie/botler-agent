@@ -591,6 +591,64 @@ func TestProjectLessonNormalizationAndFlow(t *testing.T) {
 	}
 }
 
+func TestReflectionMemorySubmissionSkipsExistingAndTombstonedContent(t *testing.T) {
+	setupMemoryConfig(t)
+	acc := privateAccess()
+
+	if _, err := ApplyDirect(acc, ToolArgs{
+		Scope:      "personal",
+		Operations: []Operation{{Action: "add", Content: "existing fact"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p, created, err := SubmitReflectionMemoryProposal(acc, ScopePersonal, nil, "existing fact", "reflection", "task-1")
+	if err != nil || created || p != nil {
+		t.Fatalf("existing fact must be skipped: p=%+v created=%v err=%v", p, created, err)
+	}
+
+	added, err := ApplyDirect(acc, ToolArgs{
+		Scope:      "personal",
+		Operations: []Operation{{Action: "add", Content: "deleted fact"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := added.Versions[0]
+	if _, err := ApplyDirect(acc, ToolArgs{
+		Scope: "personal",
+		Operations: []Operation{{
+			Action: "remove", ID: added.IDs[0], Version: &version,
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p, created, err = SubmitReflectionMemoryProposal(acc, ScopePersonal, nil, "deleted fact", "reflection", "task-2")
+	if err != nil || created || p != nil {
+		t.Fatalf("tombstoned fact must be skipped: p=%+v created=%v err=%v", p, created, err)
+	}
+	page, err := ListPendingProposals(acc, "", 20)
+	if err != nil || len(page.Items) != 0 {
+		t.Fatalf("skipped reflection candidates must not enter the queue: %+v err=%v", page, err)
+	}
+}
+
+func TestReflectionProjectLessonAppendsOneLineAndSkipsDuplicates(t *testing.T) {
+	setupMemoryConfig(t)
+	acc := privateAccess()
+	p, created, err := SubmitReflectionProjectLessonProposal(acc, "cook", "run build.py before editing JSON", "rule", "task-3")
+	if err != nil || !created || p == nil {
+		t.Fatalf("create lesson proposal: p=%+v created=%v err=%v", p, created, err)
+	}
+	if p.Source != ProposalSourceReflection || p.Payload.Content != "- run build.py before editing JSON\n" ||
+		p.Payload.BaseExists || p.Payload.ContentSHA256 == "" || p.Provenance.SourceTaskID != "task-3" {
+		t.Fatalf("unexpected lesson proposal: %+v", p)
+	}
+	second, created, err := SubmitReflectionProjectLessonProposal(acc, "cook", "- run build.py before editing JSON", "rule", "task-4")
+	if err != nil || created || second == nil || second.ID != p.ID {
+		t.Fatalf("duplicate pending rule must reuse the proposal: second=%+v created=%v err=%v", second, created, err)
+	}
+}
+
 func TestProjectLessonCrashRecoveryAndSymlink(t *testing.T) {
 	setupMemoryConfig(t)
 	cfg := config.C()
