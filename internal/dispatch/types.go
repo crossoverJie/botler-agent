@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/crossoverJie/botler-agent/internal/agentrt"
+	"github.com/crossoverJie/botler-agent/internal/identity"
 	"github.com/crossoverJie/botler-agent/internal/logs"
 	"github.com/crossoverJie/botler-agent/internal/push"
 )
@@ -28,8 +29,12 @@ type Options struct {
 	Recipient *push.Recipient
 	// InboundImages are decoded images to feed the model AND persist under the target subproject.
 	InboundImages []agentrt.InboundImage
-	// SessionKey is the fixed conversation session key for IM channels (empty for scheduler / CLI).
+	// SessionKey is the conversation session key for IM channels (empty for scheduler / CLI). New
+	// channels pass Identity and derive SessionKey via identity.SessionKey().
 	SessionKey string
+	// Identity is the sender/conversation identity (channel, conversation id, principal, group
+	// flag) used for conversation isolation and memory tier ownership.
+	Identity identity.Identity
 }
 
 // Result is the outcome returned to the channel.

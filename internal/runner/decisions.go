@@ -24,6 +24,7 @@ var (
 	resetContextRe = regexp.MustCompile(`(?i)^` + regexp.QuoteMeta(resetContextDecision) + `\b`)
 	unknownRe      = regexp.MustCompile(`(?i)unknown|无法确定|不确定|无法判断|不明确`)
 	schedulerAlias = regexp.MustCompile(`定时|提醒|日程`)
+	memoryAlias    = regexp.MustCompile(`记住|记忆|忘掉|忘记`)
 	codeFenceHead  = regexp.MustCompile("^```[a-zA-Z]*\\s*\\n?")
 	codeFenceTail  = regexp.MustCompile("\\n?```\\s*$")
 	leadingBullet  = regexp.MustCompile(`^[-*\s]+`)
@@ -35,6 +36,9 @@ const resetContextDecision = "RESET_CONTEXT"
 
 // schedulerVirtualProject mirrors prompt.SchedulerVirtualProject.
 const schedulerVirtualProject = "__scheduler__"
+
+// memoryVirtualProject mirrors prompt.MemoryVirtualProject.
+const memoryVirtualProject = "__memory__"
 
 func stripCodeFences(s string) string {
 	s = codeFenceHead.ReplaceAllString(s, "")
@@ -80,8 +84,8 @@ func validateRoute(raw any, candidates []string) Route {
 	if len(projects) == 0 {
 		return EmptyRoute()
 	}
-	// The scheduler virtual project is exclusive: it must be the sole entry.
-	if contains(projects, schedulerVirtualProject) && len(projects) > 1 {
+	// The virtual projects are exclusive: each must be the sole entry.
+	if (contains(projects, schedulerVirtualProject) || contains(projects, memoryVirtualProject)) && len(projects) > 1 {
 		return EmptyRoute()
 	}
 	attachment := ""
@@ -92,7 +96,7 @@ func validateRoute(raw any, candidates []string) Route {
 			return EmptyRoute()
 		}
 		if s, ok := rawAtt.(string); ok && s != "null" {
-			if s == schedulerVirtualProject || !contains(projects, s) {
+			if s == schedulerVirtualProject || s == memoryVirtualProject || !contains(projects, s) {
 				return EmptyRoute()
 			}
 			attachment = s
@@ -142,6 +146,10 @@ func ParseRoute(output string, candidates []string) Route {
 	if len(matches) == 0 && contains(candidates, schedulerVirtualProject) &&
 		(t == "scheduler" || schedulerAlias.MatchString(t)) {
 		return Route{Projects: []string{schedulerVirtualProject}}
+	}
+	if len(matches) == 0 && contains(candidates, memoryVirtualProject) &&
+		(t == "memory" || memoryAlias.MatchString(t)) {
+		return Route{Projects: []string{memoryVirtualProject}}
 	}
 	return EmptyRoute()
 }

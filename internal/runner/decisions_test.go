@@ -84,6 +84,30 @@ func TestParseRouteSchedulerAlias(t *testing.T) {
 	}
 }
 
+func TestParseRouteMemoryVirtual(t *testing.T) {
+	withMemory := append(append([]string{}, candidates...), "__memory__")
+	r := ParseRoute(`{"projects":["__memory__"],"attachmentProject":null}`, withMemory)
+	if len(r.Projects) != 1 || r.Projects[0] != "__memory__" {
+		t.Fatalf("expected memory route: %+v", r)
+	}
+	if r := ParseRoute(`{"projects":["__memory__","cook"]}`, withMemory); len(r.Projects) != 0 {
+		t.Fatalf("memory virtual project must be exclusive: %+v", r)
+	}
+	if r := ParseRoute(`{"projects":["cook"],"attachmentProject":"__memory__"}`, withMemory); len(r.Projects) != 0 {
+		t.Fatalf("memory attachment must be rejected: %+v", r)
+	}
+	if r := ParseRoute("请帮我记住这个", withMemory); len(r.Projects) != 1 || r.Projects[0] != "__memory__" {
+		t.Fatalf("expected memory alias fallback: %+v", r)
+	}
+	if r := ParseRoute("请帮我记住这个", candidates); len(r.Projects) != 0 {
+		t.Fatalf("memory alias must not match without candidate: %+v", r)
+	}
+	// Real project match wins over the memory keyword fallback.
+	if r := ParseRoute("记住 cook 这个项目", withMemory); len(r.Projects) != 1 || r.Projects[0] != "cook" {
+		t.Fatalf("real project must win: %+v", r)
+	}
+}
+
 func TestShouldRecordConversationTurn(t *testing.T) {
 	if !ShouldRecordConversationTurn([]string{"read"}, 0) {
 		t.Fatal("a read-only task is still recorded")

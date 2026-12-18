@@ -11,12 +11,19 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/crossoverJie/botler-agent/internal/config"
+	"github.com/crossoverJie/botler-agent/internal/filelock"
 )
 
-// IMSessionKey is the fixed conversation key shared by Telegram / Feishu / WeChat.
+// IMSessionKey is the legacy conversation key shared by Telegram / Feishu / WeChat. New channel
+// code must use identity.Identity.SessionKey() so private chats and groups never share history;
+// the constant stays for the migration/compatibility tests only.
 const IMSessionKey = "im"
+
+// LegacyFileName is the old shared IM conversation file, quarantined on startup.
+const LegacyFileName = "legacy-im.json"
 
 // Turn is one user-visible exchange.
 type Turn struct {
@@ -27,7 +34,7 @@ type Turn struct {
 	Assistant string   `json:"assistant"`
 }
 
-var sessionKeyRe = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
+var sessionKeyRe = regexp.MustCompile(`^[a-zA-Z0-9_:-]+$`)
 
 var mu sync.Mutex
 
@@ -35,7 +42,19 @@ func sessionFile(sessionKey string) (string, error) {
 	if !sessionKeyRe.MatchString(sessionKey) {
 		return "", errors.New("invalid conversation session key: " + sessionKey)
 	}
-	return filepath.Join(config.C().ConversationDir, sessionKey+".json"), nil
+	// Colons are valid in the key but not a portable filename character; map them to '_' for the
+	// on-disk file name (only the internal key format uses ':', so there is no collision with a
+	// user-supplied key).
+	name := strings.ReplaceAll(sessionKey, ":", "_")
+	return filepath.Join(config.C().ConversationDir, name+".json"), nil
+}
+
+func lockConversation() (func(), error) {
+	dir := config.C().ConversationDir
+	if dir == "" {
+		return func() {}, nil
+	}
+	return filelock.Lock(filepath.Join(dir, ".lock"), 2*time.Second)
 }
 
 func truncate(s string, n int) string {
@@ -121,16 +140,23 @@ func AppendTurn(sessionKey string, turn Turn, maxTurns int) error {
 	if !ok {
 		return nil
 	}
-	turns := append(readTurns(sessionKey), normalized)
-	if len(turns) > maxTurns {
-		turns = turns[len(turns)-maxTurns:]
-	}
 	file, err := sessionFile(sessionKey)
 	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(config.C().ConversationDir, 0o700); err != nil {
 		return err
+	}
+	// Cross-process lock: the background service and a one-shot `botler "..."` CLI may append to
+	// the same conversation file concurrently.
+	release, err := lockConversation()
+	if err != nil {
+		return err
+	}
+	defer release()
+	turns := append(readTurns(sessionKey), normalized)
+	if len(turns) > maxTurns {
+		turns = turns[len(turns)-maxTurns:]
 	}
 	body, err := json.MarshalIndent(map[string]any{"turns": turns}, "", "  ")
 	if err != nil {
@@ -174,9 +200,33 @@ func ClearSession(sessionKey string) {
 	if err != nil {
 		return
 	}
+	if release, lockErr := lockConversation(); lockErr == nil {
+		defer release()
+	}
 	if err := os.Remove(file); err != nil && !os.IsNotExist(err) {
 		warnf("[conversation] clearSession failed: %v", err)
 	}
+}
+
+// QuarantineLegacy renames the old shared im.json to legacy-im.json so it is preserved read-only
+// but never injected into any conversation again. It is idempotent and never overwrites an
+// existing quarantined copy.
+func QuarantineLegacy() error {
+	dir := config.C().ConversationDir
+	if dir == "" {
+		return nil
+	}
+	old := filepath.Join(dir, IMSessionKey+".json")
+	legacy := filepath.Join(dir, LegacyFileName)
+	if _, err := os.Stat(old); err != nil {
+		return nil
+	}
+	if _, err := os.Stat(legacy); err == nil {
+		return nil
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	return os.Rename(old, legacy)
 }
 
 // FormatOptions tunes FormatRecentTurns.

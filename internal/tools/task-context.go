@@ -5,6 +5,7 @@ package tools
 import (
 	"sync"
 
+	"github.com/crossoverJie/botler-agent/internal/identity"
 	"github.com/crossoverJie/botler-agent/internal/push"
 )
 
@@ -18,6 +19,13 @@ type TaskContext struct {
 	ConversationSessionKey string
 	// Projects is the task-local subset enforced on top of the global allowlist (nil = no subset).
 	Projects []string
+	// Identity is the sender/conversation identity propagated by the runner.
+	Identity identity.Identity
+	// TaskID is the dispatch task id used as the memory staging key.
+	TaskID string
+	// MemoryWrite is the framework gate for memory writes (explicit memory intent, __memory__
+	// route, or /memory command); ordinary tasks only get read-only memory access.
+	MemoryWrite bool
 }
 
 var (

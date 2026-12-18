@@ -1,6 +1,8 @@
 package conversation
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -109,6 +111,50 @@ func TestFormatRecentTurnsProjectOnlyInRouting(t *testing.T) {
 	}
 	if got := FormatRecentTurns(turns, FormatOptions{IncludeProject: true}); !strings.Contains(got, "（项目：cook）") {
 		t.Fatalf("routing phase must render the project label: %q", got)
+	}
+}
+
+func TestSessionKeyAllowsColonIsolatedNames(t *testing.T) {
+	withConfig(t, 4000, 12000)
+	key := "telegram:dm:42"
+	if err := AppendTurn(key, Turn{TS: 1, User: "u", Assistant: "a"}, 5); err != nil {
+		t.Fatalf("colon session key must be accepted: %v", err)
+	}
+	if got := LoadRecentTurns(key, 5); len(got) != 1 {
+		t.Fatalf("expected one turn, got %v", got)
+	}
+	if got := LoadRecentTurns("telegram:dm:43", 5); len(got) != 0 {
+		t.Fatalf("different sessions must be isolated, got %v", got)
+	}
+	if err := AppendTurn("../escape", Turn{TS: 1, User: "u", Assistant: "a"}, 5); err == nil {
+		t.Fatal("path traversal session key must be rejected")
+	}
+}
+
+func TestQuarantineLegacyIMFile(t *testing.T) {
+	dir := t.TempDir()
+	config.Set(&config.Config{ConversationDir: dir})
+	legacy := []byte(`{"turns":[{"ts":1,"user":"old","assistant":"reply"}]}`)
+	if err := os.WriteFile(filepath.Join(dir, "im.json"), legacy, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := QuarantineLegacy(); err != nil {
+		t.Fatalf("quarantine failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "im.json")); !os.IsNotExist(err) {
+		t.Fatalf("im.json should have been moved")
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "legacy-im.json"))
+	if err != nil || string(got) != string(legacy) {
+		t.Fatalf("legacy-im.json should keep the original content: %v %q", err, got)
+	}
+	// Calling it again is a no-op and never overwrites the quarantined copy.
+	if err := QuarantineLegacy(); err != nil {
+		t.Fatal(err)
+	}
+	got2, _ := os.ReadFile(filepath.Join(dir, "legacy-im.json"))
+	if string(got2) != string(legacy) {
+		t.Fatalf("quarantined file was overwritten: %q", got2)
 	}
 }
 

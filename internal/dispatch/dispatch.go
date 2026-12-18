@@ -12,6 +12,7 @@ import (
 	"github.com/crossoverJie/botler-agent/internal/config"
 	"github.com/crossoverJie/botler-agent/internal/conversation"
 	"github.com/crossoverJie/botler-agent/internal/logs"
+	"github.com/crossoverJie/botler-agent/internal/memory"
 	"github.com/crossoverJie/botler-agent/internal/monitor"
 	"github.com/crossoverJie/botler-agent/internal/paths"
 	"github.com/crossoverJie/botler-agent/internal/runner"
@@ -123,6 +124,10 @@ func Dispatch(ctx context.Context, message string, opts Options) (dispatchResult
 	if source == "" {
 		source = "cli"
 	}
+	sessionKey := opts.SessionKey
+	if derived := opts.Identity.SessionKey(); derived != "" {
+		sessionKey = derived
+	}
 
 	if isDuplicate(opts.ID) {
 		fmt.Fprintf(os.Stderr, "[dispatch] Ignoring duplicate message %s\n", opts.ID)
@@ -145,7 +150,7 @@ func Dispatch(ctx context.Context, message string, opts Options) (dispatchResult
 		return Result{Text: text, Images: images, Status: status}
 	}
 	defer func() {
-		appendVisibleTurn(opts.SessionKey, message, result, finalStatus)
+		appendVisibleTurn(sessionKey, message, result, finalStatus)
 		monitor.MarkFinished()
 		monitor.RecordStatus(string(finalStatus))
 		monitor.SetLastDispatchDuration(time.Now().UnixMilli() - dispatchStartedAt)
@@ -153,6 +158,13 @@ func Dispatch(ctx context.Context, message string, opts Options) (dispatchResult
 			monitor.MarkFailed()
 		}
 		release()
+	}()
+	memoryFinalized := false
+	// Safety net: a staged memory file must never survive an unexpected early return.
+	defer func() {
+		if !memoryFinalized {
+			memory.DiscardPending(taskID)
+		}
 	}()
 	// v1's whole queued section sits inside try/catch: a panic in a tool, the log store or the
 	// conversation store must become a task error, never a dead process (CLI mode has no channel
@@ -162,11 +174,33 @@ func Dispatch(ctx context.Context, message string, opts Options) (dispatchResult
 		if r := recover(); r != nil {
 			fmt.Fprintf(os.Stderr, "[dispatch] panic recovered: %v\n%s\n", r, debug.Stack())
 			errText := "⚠️ Task execution error: " + fmt.Sprint(r)
+			errText = finalizeMemory(taskID, false, errText)
+			memoryFinalized = true
 			finalStatus = logs.StatusError
 			dispatchResult = out(errText, []string{}, logs.StatusError)
-			logs.AppendTaskLog(minimalLog(taskID, source, dispatchStartedAt, logs.StatusError, message, errText))
+			log := minimalLog(taskID, source, dispatchStartedAt, logs.StatusError, message, errText)
+			maybeStrictRedact(&log, message, len(opts.InboundImages) > 0)
+			logs.AppendTaskLog(log)
 		}
 	}()
+
+	// /memory ... is intercepted deterministically before routing/LLM (no model call).
+	if memory.IsCommand(message) {
+		cmdRes := memory.ExecuteCommand(memory.Access{Identity: opts.Identity}, message)
+		status := logs.StatusSuccess
+		if !cmdRes.Success {
+			status = logs.StatusError
+		}
+		log := minimalLog(taskID, source, dispatchStartedAt, status, "/memory", "")
+		log.Tools = []logs.ToolCallLog{{
+			Name:      "memory",
+			Arguments: commandLogMetadata(cmdRes),
+		}}
+		logs.AppendTaskLog(log)
+		memoryFinalized = true
+		finalStatus = status
+		return out(cmdRes.Reply, []string{}, status)
+	}
 
 	var n *notifier
 	if r := opts.Recipient; r != nil && isInteractiveSource(source) {
@@ -184,12 +218,16 @@ func Dispatch(ctx context.Context, message string, opts Options) (dispatchResult
 		ProjectHint:   opts.ProjectHint,
 		Recipient:     opts.Recipient,
 		InboundImages: opts.InboundImages,
-		SessionKey:    opts.SessionKey,
+		SessionKey:    sessionKey,
+		Identity:      opts.Identity,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "[dispatch] Task error: %v\n", err)
 		errText := "⚠️ Task execution error: " + err.Error()
+		errText = finalizeMemory(taskID, false, errText)
+		memoryFinalized = true
 		log := minimalLog(taskID, source, dispatchStartedAt, logs.StatusError, message, errText)
+		maybeStrictRedact(&log, message, len(opts.InboundImages) > 0)
 		logs.AppendTaskLog(log)
 		finalStatus = logs.StatusError
 		return out(errText, []string{}, logs.StatusError)
@@ -197,8 +235,11 @@ func Dispatch(ctx context.Context, message string, opts Options) (dispatchResult
 	result = res
 	log := res.Log
 	if log == nil {
+		finalText := finalizeMemory(taskID, res.ExecutionOK, res.Text)
+		memoryFinalized = true
+		res.Text = finalText
 		finalStatus = logs.StatusSuccess
-		return out(res.Text, res.Images, logs.StatusSuccess)
+		return out(finalText, res.Images, logs.StatusSuccess)
 	}
 
 	if !res.Mutated {
@@ -208,10 +249,14 @@ func Dispatch(ctx context.Context, message string, opts Options) (dispatchResult
 		} else {
 			log.Status = logs.StatusSuccess
 		}
-		log.ReplyText = res.Text
+		finalText := finalizeMemory(taskID, res.ExecutionOK, res.Text)
+		memoryFinalized = true
+		res.Text = finalText
+		log.ReplyText = finalText
+		maybeStrictRedact(log, message, len(opts.InboundImages) > 0)
 		logs.AppendTaskLog(*log)
 		finalStatus = log.Status
-		return out(res.Text, res.Images, log.Status)
+		return out(finalText, res.Images, log.Status)
 	}
 
 	validation := safety.ValidateState(log.Projects)
@@ -223,14 +268,18 @@ func Dispatch(ctx context.Context, message string, opts Options) (dispatchResult
 			Source:       source,
 			Phase:        logs.PhaseSelfHeal,
 			ProjectsHint: log.Projects,
+			Identity:     opts.Identity,
 		})
 		if healErr != nil {
 			// v1 runs the retry inside the same try/catch, so a thrown retry surfaces as a task
 			// error rather than a validation failure.
 			fmt.Fprintf(os.Stderr, "[dispatch] self-heal error: %v\n", healErr)
 			errText := "⚠️ Task execution error: " + healErr.Error()
+			errText = finalizeMemory(taskID, false, errText)
+			memoryFinalized = true
 			log.Status = logs.StatusError
 			log.ReplyText = errText
+			maybeStrictRedact(log, message, len(opts.InboundImages) > 0)
 			logs.AppendTaskLog(*log)
 			finalStatus = logs.StatusError
 			return out(errText, []string{}, logs.StatusError)
@@ -238,36 +287,50 @@ func Dispatch(ctx context.Context, message string, opts Options) (dispatchResult
 		validation = safety.ValidateState(log.Projects)
 		if !validation.OK {
 			errText := "⚠️ Could not save safely; please check the data: " + validation.Fix
+			errText = finalizeMemory(taskID, false, errText)
+			memoryFinalized = true
 			log.Status = logs.StatusValidationFailed
 			log.ReplyText = errText
+			maybeStrictRedact(log, message, len(opts.InboundImages) > 0)
 			logs.AppendTaskLog(*log)
 			if heal != nil && heal.Log != nil {
 				heal.Log.Status = logs.StatusValidationFailed
 				heal.Log.ReplyText = errText
+				maybeStrictRedact(heal.Log, message, len(opts.InboundImages) > 0)
 				logs.AppendTaskLog(*heal.Log)
 			}
 			finalStatus = logs.StatusValidationFailed
 			return out(errText, []string{}, logs.StatusValidationFailed)
 		}
-		safety.CommitIfChanged("agent: "+truncateCommit(message), log.Projects)
-		finalText := res.Text + "\n\n(auto-fixed and saved)"
+		gitRes := safety.CommitIfChangedResults("agent: "+truncateCommit(message), log.Projects)
+		finalText := joinReply(res.Text+"\n\n(auto-fixed and saved)", gitWarning(gitRes))
+		finalText = finalizeMemory(taskID, res.ExecutionOK, finalText)
+		memoryFinalized = true
+		res.Text = finalText
 		log.Status = logs.StatusAutoFixed
 		log.ReplyText = finalText
+		maybeStrictRedact(log, message, len(opts.InboundImages) > 0)
 		logs.AppendTaskLog(*log)
 		if heal != nil && heal.Log != nil {
 			heal.Log.Status = logs.StatusSuccess
+			maybeStrictRedact(heal.Log, message, len(opts.InboundImages) > 0)
 			logs.AppendTaskLog(*heal.Log)
 		}
 		finalStatus = logs.StatusAutoFixed
 		return out(finalText, res.Images, logs.StatusAutoFixed)
 	}
 
-	safety.CommitIfChanged("agent: "+truncateCommit(message), log.Projects)
+	gitRes := safety.CommitIfChangedResults("agent: "+truncateCommit(message), log.Projects)
+	finalText := joinReply(res.Text, gitWarning(gitRes))
+	finalText = finalizeMemory(taskID, res.ExecutionOK, finalText)
+	memoryFinalized = true
+	res.Text = finalText
 	log.Status = logs.StatusSuccess
-	log.ReplyText = res.Text
+	log.ReplyText = finalText
+	maybeStrictRedact(log, message, len(opts.InboundImages) > 0)
 	logs.AppendTaskLog(*log)
 	finalStatus = logs.StatusSuccess
-	return out(res.Text, res.Images, logs.StatusSuccess)
+	return out(finalText, res.Images, logs.StatusSuccess)
 }
 
 // runScriptFn runs a scheduled script; indirected so tests can inject a panic.

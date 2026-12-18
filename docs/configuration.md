@@ -108,7 +108,8 @@ Custom OpenAI-completions / Anthropic-messages compatible gateways (self-hosted 
   - **Outbound images**: only WeChat delivers outbound images (`![](...)` inside `DATA_ROOT`); other channels strip image markdown and send text only.
 - **Shared IM behaviors**:
   - **Greeting short-circuit**: bare greetings (e.g. `你好` / `hi`) skip the routing LLM call and return a zero-cost Chinese welcome listing available subprojects.
-  - **Recent conversation & reset**: IM channels share a bounded recent-turn window (`CONVERSATION_CONTEXT_TURNS`, default `5`) for short follow-ups. Asking for a new task or context reset invokes `clear_conversation_context` to clear the window.
+  - **Recent conversation & reset**: each IM conversation has an isolated bounded recent-turn window (`CONVERSATION_CONTEXT_TURNS`, default `5`): Telegram private and group chats and WeChat senders never share history, and the legacy shared `conversations/im.json` is quarantined as `legacy-im.json`. Asking for a new task or context reset invokes `clear_conversation_context` to clear the active session.
+  - **Long-term memory (Phase 1)**: explicit `/memory ...` commands are intercepted before routing/LLM; explicit memory requests route to the virtual `__memory__` project or expose the staged `memory` tool in a mixed task. Writes are staged and committed only when the task succeeds; group chats are read-only by default and can never read/write tier 3.
 
 ---
 
@@ -226,3 +227,14 @@ See [`.env.example`](../.env.example) for a copy-ready template.
 | `CONVERSATION_CONTEXT_TURNS` | Number of recent visible turns kept per IM session (`0` disables; default `5`) |
 | `CONVERSATION_TURN_MAX_CHARS` | Max characters kept per stored user/assistant message (default `4000`) |
 | `CONVERSATION_CONTEXT_MAX_CHARS` | Whole-window character cap for injected context; drops oldest turns first (default `12000`) |
+| `MEMORY_INJECT_MAX_CHARS` | Total injected memory budget in characters (default `1500`) |
+| `MEMORY_PERSONAL_MAX_CHARS` | Personal (tier 1) write limit / injection sub-quota (default `400`) |
+| `MEMORY_PROJECT_MAX_CHARS` | Project (tier 2) write limit / injection sub-quota (default `400`) |
+| `MEMORY_GLOBAL_MAX_CHARS` | Global (tier 3) write limit / injection sub-quota (default `200`) |
+| `MEMORY_ROUTE_GLOBAL_MAX_CHARS` | Route-phase global summary cap (default `300`) |
+| `MEMORY_RECALL_MAX_CHARS` | Reserved for future M3 recall (default `500`) |
+| `PROJECT_LESSONS_MAX_CHARS` | Per-project lessons file injection budget (default `800`) |
+| `MEMORY_GROUP_WRITE` | `=1` allows explicit personal (tier 1 group) memory writes in group chats (default read-only) |
+| `MEMORY_PRINCIPAL_ALIASES` | Cross-channel owner aliases, comma-separated `channel:principal=owner` |
+| `MEMORY_STRICT_LOG` | `=1` keeps memory-intent task logs minimal and suppresses memory-intent message bodies in channel logs |
+| `MEMORY_DIR` | Memory store directory (default `~/.botler-agent/memory/`; never under `DATA_ROOT`) |

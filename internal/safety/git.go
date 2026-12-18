@@ -120,6 +120,24 @@ func pushIfPending(dir, name string) {
 	reportPush(name, git(dir, "push", "-u", "origin", "HEAD"))
 }
 
+// Git commit outcomes returned per subproject.
+const (
+	CommitOutcomeNotGit    = "not-git"
+	CommitOutcomeNoChange  = "no-change"
+	CommitOutcomeCommitted = "committed"
+	CommitOutcomeFailed    = "failed"
+)
+
+// CommitResult is the per-project outcome of CommitIfChangedResults.
+type CommitResult struct {
+	Project string
+	Outcome string
+	Err     string
+}
+
+// Failed reports whether the project's git commit failed.
+func (r CommitResult) Failed() bool { return r.Outcome == CommitOutcomeFailed }
+
 // CommitIfChanged commits each changed data subproject. Only first-level subdirs that are their
 // own git repos and have a non-empty `git status --porcelain` are committed. When GIT_PUSH=1,
 // every such repo is pushed afterwards — decoupled from this round's commit result, so a commit
@@ -128,13 +146,20 @@ func pushIfPending(dir, name string) {
 // `projects` narrows the loop (and therefore the push step) to the selected subprojects; a dirty
 // but unselected project is never touched.
 func CommitIfChanged(msg string, projects []string) {
+	_ = CommitIfChangedResults(msg, projects)
+}
+
+// CommitIfChangedResults is CommitIfChanged with per-project outcomes so the dispatcher can warn
+// the user when a git add/status/commit failed (data is already on disk and validation passed).
+func CommitIfChangedResults(msg string, projects []string) []CommitResult {
+	var results []CommitResult
 	root := config.C().DataRoot
 	if root == "" {
-		return
+		return results
 	}
 	entries, err := os.ReadDir(root)
 	if err != nil {
-		return
+		return results
 	}
 	for _, d := range entries {
 		if !d.IsDir() || strings.HasPrefix(d.Name(), ".") {
@@ -145,26 +170,34 @@ func CommitIfChanged(msg string, projects []string) {
 		}
 		dir := filepath.Join(root, d.Name())
 		if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+			results = append(results, CommitResult{Project: d.Name(), Outcome: CommitOutcomeNotGit})
 			continue
 		}
 		if added := git(dir, "add", "-A"); !added.ok {
 			logErr("[git] add failed for " + d.Name() + ": " + added.stderr)
+			results = append(results, CommitResult{Project: d.Name(), Outcome: CommitOutcomeFailed, Err: added.stderr})
 			continue
 		}
 		status := git(dir, "status", "--porcelain")
 		if !status.ok {
 			logErr("[git] status failed for " + d.Name() + ": " + status.stderr)
+			results = append(results, CommitResult{Project: d.Name(), Outcome: CommitOutcomeFailed, Err: status.stderr})
 			continue
 		}
 		if strings.TrimSpace(status.stdout) != "" {
 			if commit := git(dir, "commit", "-m", msg); commit.ok {
 				logInfo("[git] committed " + d.Name() + ": " + msg)
+				results = append(results, CommitResult{Project: d.Name(), Outcome: CommitOutcomeCommitted})
 			} else {
 				logErr("[git] commit failed for " + d.Name() + ": " + commit.stderr)
+				results = append(results, CommitResult{Project: d.Name(), Outcome: CommitOutcomeFailed, Err: commit.stderr})
 			}
+		} else {
+			results = append(results, CommitResult{Project: d.Name(), Outcome: CommitOutcomeNoChange})
 		}
 		if config.C().GitPush {
 			pushIfPending(dir, d.Name())
 		}
 	}
+	return results
 }
