@@ -134,6 +134,7 @@ func TestEnsureMonitorIsGatedAndIdempotent(t *testing.T) {
 		t.Fatal("EnsureMonitor must not restart a running monitor")
 	}
 	Stop()
+	waitFor(t, func() bool { return !MonitorRunning() })
 }
 
 func TestLogoutClearsEverything(t *testing.T) {

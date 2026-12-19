@@ -195,6 +195,124 @@ func TestPendingDeletionHidesThenDeletesAndConfirms(t *testing.T) {
 	}
 }
 
+func TestPendingDeletionMatchesSeqRangeAndBatch(t *testing.T) {
+	cfg := historyTestConfig(t)
+	db, err := Open(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.sql.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := upsertRecord(context.Background(), tx, Record{
+		ID: "batch-record", SourceType: SourceImportedTaskLog, SourceRecordID: "batch-record",
+		SourceRef: "batch-source", BatchID: "batch-1", Project: "notes", CreatedAt: 10,
+		Text: "hidden by batch", OriginalChars: len("hidden by batch"),
+	}, time.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(`INSERT INTO history_batches
+		(batch_id, source_ref, fingerprint, source_deadline, created_at, record_count, source_missing)
+		VALUES('batch-1','batch-source','fp',0,1,1,0)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	for _, intent := range []*deletion.Intent{
+		{
+			SourceType: SourceImportedTaskLog, BatchID: "batch-1",
+			Consumers: []deletion.Consumer{{Name: deletion.ConsumerHistorySearch}},
+		},
+		{
+			SourceType: SourceConversationArchive, SessionRef: "seq-source",
+			SeqRanges: []deletion.SeqRange{{Epoch: 1, First: 5, Last: 5}},
+			Consumers: []deletion.Consumer{{Name: deletion.ConsumerHistorySearch}},
+		},
+	} {
+		if _, err := deletion.Save(cfg, intent); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addRecordWithSeq(t, cfg, "seq-record", "seq-source", 5, "hidden by sequence range")
+	got, err := Query(context.Background(), cfg, Args{
+		Action: ActionSearch, Query: "hidden by batch", Project: "notes",
+	})
+	if err != nil || len(got.Results) != 0 {
+		t.Fatalf("batch exclusion did not hide record: %+v err=%v", got.Results, err)
+	}
+	got, err = Query(context.Background(), cfg, Args{Action: ActionSearch, Query: "hidden by sequence"})
+	if err != nil || len(got.Results) != 0 {
+		t.Fatalf("sequence exclusion did not hide record: %+v err=%v", got.Results, err)
+	}
+	if removed, err := ProcessDeletionIntents(context.Background(), cfg); err != nil || removed != 2 {
+		t.Fatalf("process structured intents: removed=%d err=%v", removed, err)
+	}
+}
+
+func addRecordWithSeq(t *testing.T, cfg *config.Config, id, sourceRef string, seq uint64, text string) {
+	t.Helper()
+	db, err := Open(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	tx, err := db.sql.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if err := upsertRecord(context.Background(), tx, Record{
+		ID: id, SourceType: SourceConversationArchive, SourceRecordID: id, SourceRef: sourceRef,
+		Project: "notes", CreatedAt: int64(seq), Epoch: 1, Seq: seq, Text: text,
+		OriginalChars: len([]rune(text)),
+	}, time.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSourceErrorsMarkGlobalIndexDegraded(t *testing.T) {
+	cfg := historyTestConfig(t)
+	addHistoryRecord(t, cfg, "visible", "session", "notes", "still searchable", 1)
+	db, err := Open(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if db.Path() != DBPath(cfg) {
+		t.Fatalf("DB path = %q", db.Path())
+	}
+	if err := db.recordSourceError(context.Background(), SourceConversationArchive, "broken", errors.New("corrupt archive")); err != nil {
+		t.Fatal(err)
+	}
+	result, err := Query(context.Background(), cfg, Args{Action: ActionSearch, Query: "still searchable"})
+	if err != nil || len(result.Results) != 1 || !result.IndexDegraded {
+		t.Fatalf("source error did not degrade global status: %+v err=%v", result, err)
+	}
+	if cursor, err := db.sourceCursor(context.Background(), SourceConversationArchive, "broken"); err != nil || cursor != 0 {
+		t.Fatalf("source cursor = %d err=%v", cursor, err)
+	}
+	if err := db.recordSourceErrorWithCursor(context.Background(), SourceConversationArchive, "broken", 7, nil); err != nil {
+		t.Fatal(err)
+	}
+	if cursor, err := db.sourceCursor(context.Background(), SourceConversationArchive, "broken"); err != nil || cursor != 7 {
+		t.Fatalf("updated source cursor = %d err=%v", cursor, err)
+	}
+	db.Close()
+	result, err = Query(context.Background(), cfg, Args{Action: ActionSearch, Query: "still searchable"})
+	if err != nil || result.IndexDegraded {
+		t.Fatalf("cleared source error remained degraded: %+v err=%v", result, err)
+	}
+	if !IsUnavailable(ErrSchema) {
+		t.Fatal("schema errors must be reported as unavailable")
+	}
+}
+
 func writeTaskLog(t *testing.T, path string, entries ...logs.TaskLog) []byte {
 	t.Helper()
 	var body []byte
