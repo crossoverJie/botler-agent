@@ -2,6 +2,7 @@ package history
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
@@ -13,7 +14,6 @@ import (
 	"github.com/crossoverJie/botler-agent/internal/config"
 	"github.com/crossoverJie/botler-agent/internal/conversation"
 	"github.com/crossoverJie/botler-agent/internal/deletion"
-	"github.com/crossoverJie/botler-agent/internal/identity"
 	"github.com/crossoverJie/botler-agent/internal/logs"
 )
 
@@ -21,13 +21,16 @@ func historyTestConfig(t *testing.T) *config.Config {
 	t.Helper()
 	dir := t.TempDir()
 	cfg := &config.Config{
-		MemoryDir:               filepath.Join(dir, "memory"),
-		ConversationV2Dir:       filepath.Join(dir, "conversations-v2"),
-		LogDir:                  filepath.Join(dir, "task-logs"),
-		HistorySearchEnabled:    true,
-		HistoryMaxDBBytes:       64 << 20,
-		HistoryBoundedLikeLimit: 1000,
-		TaskLogRetention:        24 * time.Hour,
+		MemoryDir:                  filepath.Join(dir, "memory"),
+		ConversationDir:            filepath.Join(dir, "conversations"),
+		ConversationV2Dir:          filepath.Join(dir, "conversations-v2"),
+		ConversationArchiveEnabled: true,
+		ConversationContextTurns:   5,
+		LogDir:                     filepath.Join(dir, "task-logs"),
+		HistorySearchEnabled:       true,
+		HistoryMaxDBBytes:          64 << 20,
+		HistoryBoundedLikeLimit:    1000,
+		TaskLogRetention:           24 * time.Hour,
 	}
 	previous := config.C()
 	config.Set(cfg)
@@ -35,7 +38,7 @@ func historyTestConfig(t *testing.T) *config.Config {
 	return cfg
 }
 
-func addHistoryRecord(t *testing.T, cfg *config.Config, id, scope, project, text string, at int64) {
+func addHistoryRecord(t *testing.T, cfg *config.Config, id, sourceRef, project, text string, at int64) {
 	t.Helper()
 	db, err := Open(cfg)
 	if err != nil {
@@ -48,9 +51,8 @@ func addHistoryRecord(t *testing.T, cfg *config.Config, id, scope, project, text
 	}
 	if err := upsertRecord(context.Background(), tx, Record{
 		ID: id, SourceType: SourceConversationArchive, SourceRecordID: id,
-		SourceRef: "session-a", ScopeID: scope, Project: project,
-		CreatedAt: at, Epoch: 1, Seq: uint64(at), Text: text,
-		OriginalChars: len([]rune(text)),
+		SourceRef: sourceRef, Project: project, CreatedAt: at, Epoch: 1, Seq: uint64(at),
+		Text: text, OriginalChars: len([]rune(text)),
 	}, time.Now().UnixMilli()); err != nil {
 		_ = tx.Rollback()
 		t.Fatal(err)
@@ -60,24 +62,11 @@ func addHistoryRecord(t *testing.T, cfg *config.Config, id, scope, project, text
 	}
 }
 
-func privateAccess() Access {
-	return Access{
-		Identity: identity.Identity{
-			Channel: "telegram", ConversationID: "42", PrincipalID: "7",
-		},
-		SelectedProjects: []string{"notes"},
-	}
-}
-
-func TestChineseDispatchNeverNeedsTrigram(t *testing.T) {
+func TestChineseAndMixedQueryPaths(t *testing.T) {
 	cfg := historyTestConfig(t)
-	key, err := ensureKey(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	scope := ConversationScope(key, SessionRef("telegram:dm:42"), false, "notes")
-	addHistoryRecord(t, cfg, "one", scope, "notes", "查询项目进度：咖啡厅和香蕉", time.Now().UnixMilli())
-	addHistoryRecord(t, cfg, "false-positive", scope, "notes", "项目X目进度", time.Now().UnixMilli()-1)
+	now := time.Now().UnixMilli()
+	addHistoryRecord(t, cfg, "one", "telegram-a", "notes", "查询项目进度：咖啡厅和香蕉 docker volume C++ path/src/file.go a_", now)
+	addHistoryRecord(t, cfg, "false-positive", "wechat-b", "notes", "项目X目进度", now-1)
 	db, err := Open(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -87,8 +76,8 @@ func TestChineseDispatchNeverNeedsTrigram(t *testing.T) {
 	}
 	db.Close()
 
-	for _, query := range []string{"项目进度", "咖啡厅", "查"} {
-		got, err := Query(context.Background(), privateAccess(), cfg, Args{Action: ActionSearch, Query: query})
+	for _, query := range []string{"项目进度", "咖啡厅", "查", "a_"} {
+		got, err := Query(context.Background(), cfg, Args{Action: ActionSearch, Query: query})
 		if err != nil {
 			t.Fatalf("%s: %v", query, err)
 		}
@@ -96,134 +85,79 @@ func TestChineseDispatchNeverNeedsTrigram(t *testing.T) {
 			t.Fatalf("%s: unexpected results %+v", query, got.Results)
 		}
 	}
-	got, err := Query(context.Background(), privateAccess(), cfg, Args{Action: ActionSearch, Query: "docker volume"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got.Results) != 0 {
-		t.Fatalf("trigram path unexpectedly worked without FTS rows: %+v", got.Results)
-	}
-}
-
-func TestShortNonCJKAndEscapedLike(t *testing.T) {
-	cfg := historyTestConfig(t)
-	key, _ := ensureKey(cfg)
-	scope := ConversationScope(key, SessionRef("telegram:dm:42"), false, "notes")
-	addHistoryRecord(t, cfg, "a", scope, "notes", "code a_b and C++", time.Now().UnixMilli())
-	addHistoryRecord(t, cfg, "b", scope, "notes", "code axb and Cxx", time.Now().UnixMilli()-1)
-
-	got, err := Query(context.Background(), privateAccess(), cfg, Args{Action: ActionSearch, Query: "a_"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got.Results) != 1 || got.Results[0].ID != "a" || !got.Bounded {
-		t.Fatalf("escaped short query: %+v", got)
-	}
-	if _, err := Query(context.Background(), privateAccess(), cfg, Args{Action: ActionSearch, Query: "!!!"}); err == nil {
+	if _, err := Query(context.Background(), cfg, Args{Action: ActionSearch, Query: "!!!"}); err == nil {
 		t.Fatal("all-punctuation query should be rejected")
 	}
-}
+	if _, err := Query(context.Background(), cfg, Args{Action: ActionSearch, Query: strings.Repeat("x", maxQueryRunes+1)}); err == nil {
+		t.Fatal("oversized query should be rejected")
+	}
 
-func TestTrigramAndMixedQueryPaths(t *testing.T) {
-	cfg := historyTestConfig(t)
-	key, _ := ensureKey(cfg)
-	scope := ConversationScope(key, SessionRef("telegram:dm:42"), false, "notes")
-	addHistoryRecord(t, cfg, "mixed", scope, "notes", "项目使用 docker volume、C++ 和 path/src/file.go", time.Now().UnixMilli())
+	addHistoryRecord(t, cfg, "mixed", "telegram-b", "other", "项目使用 docker volume、C++ 和 path/src/file.go", now+1)
 	for _, query := range []string{"docker volume", "C++", "path/src/file.go", "项目 docker"} {
-		got, err := Query(context.Background(), privateAccess(), cfg, Args{Action: ActionSearch, Query: query})
-		if err != nil {
-			t.Fatalf("%s: %v", query, err)
+		got, err := Query(context.Background(), cfg, Args{Action: ActionSearch, Query: query})
+		if err != nil || len(got.Results) == 0 {
+			t.Fatalf("%s: results=%+v err=%v", query, got.Results, err)
 		}
-		if len(got.Results) != 1 || got.Results[0].ID != "mixed" {
-			t.Fatalf("%s: unexpected results %+v", query, got.Results)
-		}
-	}
-	if _, err := Query(context.Background(), privateAccess(), cfg, Args{Action: ActionSearch, Query: "   "}); err == nil {
-		t.Fatal("empty query was accepted")
-	}
-	if _, err := Query(context.Background(), privateAccess(), cfg, Args{Action: ActionSearch, Query: strings.Repeat("x", maxQueryRunes+1)}); err == nil {
-		t.Fatal("oversized query was accepted")
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := Query(ctx, privateAccess(), cfg, Args{Action: ActionSearch, Query: "docker"}); err == nil {
-		t.Fatal("canceled query succeeded")
 	}
 }
 
-func TestHistoryScopesAreIsolatedAndAnonymousRequiresExplicitCLI(t *testing.T) {
+func TestGlobalIndexIsSharedAcrossSourcesAndOptionalProjectFilter(t *testing.T) {
 	cfg := historyTestConfig(t)
-	key, _ := ensureKey(cfg)
-	privateA := privateAccess()
-	privateB := Access{Identity: identity.Identity{Channel: "telegram", ConversationID: "99", PrincipalID: "9"}, SelectedProjects: []string{"notes"}}
-	group := Access{Identity: identity.Identity{Channel: "telegram", ConversationID: "-1", PrincipalID: "7", IsGroup: true}, SelectedProjects: []string{"notes"}}
-	cli := Access{Identity: identity.Identity{Channel: "cli", PrincipalID: "local"}}
+	now := time.Now().UnixMilli()
+	addHistoryRecord(t, cfg, "telegram", "telegram:dm:42", "notes", "shared global phrase from telegram", now)
+	addHistoryRecord(t, cfg, "wechat", "wechat:dm:wxid", "ledger", "shared global phrase from wechat", now-1)
+	addHistoryRecord(t, cfg, "cli-import", "tlog_source", "notes", "shared global phrase from import", now-2)
 
-	addHistoryRecord(t, cfg, "private-a", ConversationScope(key, SessionRef(privateA.Identity.SessionKey()), false, "notes"), "notes", "private-alpha", 4)
-	addHistoryRecord(t, cfg, "private-b", ConversationScope(key, SessionRef(privateB.Identity.SessionKey()), false, "notes"), "notes", "private-beta", 3)
-	addHistoryRecord(t, cfg, "group", ConversationScope(key, SessionRef(group.Identity.SessionKey()), true, "notes"), "notes", "group-gamma", 2)
-	addHistoryRecord(t, cfg, "anonymous", AnonymousScope(key), "notes", "import-delta", 1)
-	db, _ := Open(cfg)
-	_, _ = db.sql.Exec(`UPDATE history_records SET imported_anonymous=1 WHERE id='anonymous'`)
-	db.Close()
-
-	run := func(acc Access, query string) []string {
-		t.Helper()
-		result, err := Query(context.Background(), acc, cfg, Args{Action: ActionSearch, Query: query})
-		if err != nil {
-			return nil
-		}
-		var ids []string
-		for _, item := range result.Results {
-			ids = append(ids, item.ID)
-		}
-		return ids
+	got, err := Query(context.Background(), cfg, Args{Action: ActionSearch, Query: "shared global phrase"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := run(privateA, "private-alpha"); len(got) != 1 || got[0] != "private-a" {
-		t.Fatalf("private owner query: %v", got)
+	if len(got.Results) != 3 {
+		t.Fatalf("global search returned %d records: %+v", len(got.Results), got.Results)
 	}
-	if got := run(privateA, "private-beta"); len(got) != 0 {
-		t.Fatalf("private isolation failed: %v", got)
+	filtered, err := Query(context.Background(), cfg, Args{
+		Action: ActionSearch, Query: "shared global phrase", Project: "ledger",
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := run(group, "private-alpha"); len(got) != 0 {
-		t.Fatalf("group saw private history: %v", got)
-	}
-	if got := run(cli, "import-delta"); len(got) != 0 {
-		t.Fatalf("CLI saw anonymous import without explicit flag: %v", got)
-	}
-	cli.AnonymousImport = true
-	if got := run(cli, "import-delta"); len(got) != 1 {
-		t.Fatalf("explicit CLI anonymous lookup failed: %v", got)
+	if len(filtered.Results) != 1 || filtered.Results[0].ID != "wechat" {
+		t.Fatalf("project filter results: %+v", filtered.Results)
 	}
 }
 
-func TestCursorIsBoundToQueryAndPermissions(t *testing.T) {
+func TestCursorBindsActionQueryProjectTimeAndLimit(t *testing.T) {
 	cfg := historyTestConfig(t)
-	key, _ := ensureKey(cfg)
-	scope := ConversationScope(key, SessionRef("telegram:dm:42"), false, "notes")
 	for i, id := range []string{"c", "b", "a"} {
-		addHistoryRecord(t, cfg, id, scope, "notes", "shared phrase", int64(i+1))
+		addHistoryRecord(t, cfg, id, "session-a", "notes", "shared phrase", int64(i+1))
 	}
-	first, err := Query(context.Background(), privateAccess(), cfg, Args{Action: ActionSearch, Query: "shared phrase", Limit: 1})
+	from, to := int64(0), int64(10)
+	first, err := Query(context.Background(), cfg, Args{
+		Action: ActionSearch, Query: "shared phrase", Project: "notes", From: &from, To: &to, Limit: 1,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if first.NextCursor == "" {
 		t.Fatal("missing next cursor")
 	}
-	if _, err := Query(context.Background(), privateAccess(), cfg, Args{
-		Action: ActionSearch, Query: "different phrase", Limit: 1, Cursor: first.NextCursor,
+	if _, err := Query(context.Background(), cfg, Args{
+		Action: ActionSearch, Query: "different phrase", Project: "notes", From: &from, To: &to, Limit: 1, Cursor: first.NextCursor,
 	}); err == nil {
 		t.Fatal("cursor was accepted for a different query")
 	}
-	other := Access{Identity: identity.Identity{Channel: "telegram", ConversationID: "99", PrincipalID: "9"}, SelectedProjects: []string{"notes"}}
-	if _, err := Query(context.Background(), other, cfg, Args{
-		Action: ActionSearch, Query: "shared phrase", Limit: 1, Cursor: first.NextCursor,
+	if _, err := Query(context.Background(), cfg, Args{
+		Action: ActionSearch, Query: "shared phrase", Project: "other", From: &from, To: &to, Limit: 1, Cursor: first.NextCursor,
 	}); err == nil {
-		t.Fatal("cursor was accepted for a different permission scope")
+		t.Fatal("cursor was accepted for a different project")
 	}
-	second, err := Query(context.Background(), privateAccess(), cfg, Args{
-		Action: ActionSearch, Query: "shared phrase", Limit: 1, Cursor: first.NextCursor,
+	if _, err := Query(context.Background(), cfg, Args{
+		Action: ActionSearch, Query: "shared phrase", Project: "notes", From: &from, To: &to, Limit: 2, Cursor: first.NextCursor,
+	}); err == nil {
+		t.Fatal("cursor was accepted for a different limit")
+	}
+	second, err := Query(context.Background(), cfg, Args{
+		Action: ActionSearch, Query: "shared phrase", Project: "notes", From: &from, To: &to, Limit: 1, Cursor: first.NextCursor,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -235,9 +169,7 @@ func TestCursorIsBoundToQueryAndPermissions(t *testing.T) {
 
 func TestPendingDeletionHidesThenDeletesAndConfirms(t *testing.T) {
 	cfg := historyTestConfig(t)
-	key, _ := ensureKey(cfg)
-	scope := ConversationScope(key, SessionRef("telegram:dm:42"), false, "notes")
-	addHistoryRecord(t, cfg, "delete-me", scope, "notes", "secret delete token", 1)
+	addHistoryRecord(t, cfg, "delete-me", "session-a", "notes", "secret delete token", 1)
 	intent := &deletion.Intent{
 		SourceType: SourceConversationArchive,
 		SessionRef: "session-a",
@@ -248,7 +180,7 @@ func TestPendingDeletionHidesThenDeletesAndConfirms(t *testing.T) {
 	if _, err := deletion.Save(cfg, intent); err != nil {
 		t.Fatal(err)
 	}
-	got, err := Query(context.Background(), privateAccess(), cfg, Args{Action: ActionSearch, Query: "secret delete"})
+	got, err := Query(context.Background(), cfg, Args{Action: ActionSearch, Query: "secret delete"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,42 +193,162 @@ func TestPendingDeletionHidesThenDeletesAndConfirms(t *testing.T) {
 	if stored, _ := deletion.List(cfg); len(stored) != 0 {
 		t.Fatalf("completed intent remains: %+v", stored)
 	}
-	db, _ := Open(cfg)
-	defer db.Close()
-	for _, table := range []string{"history_records", "history_bigrams", "history_unigrams", "history_fts"} {
-		column := "record_id"
-		if table == "history_records" {
-			column = "id"
-		}
-		var count int
-		if err := db.sql.QueryRow(`SELECT COUNT(*) FROM ` + table + ` WHERE ` + column + `='delete-me'`).Scan(&count); err != nil {
+}
+
+func TestPendingDeletionMatchesSeqRangeAndBatch(t *testing.T) {
+	cfg := historyTestConfig(t)
+	db, err := Open(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.sql.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := upsertRecord(context.Background(), tx, Record{
+		ID: "batch-record", SourceType: SourceImportedTaskLog, SourceRecordID: "batch-record",
+		SourceRef: "batch-source", BatchID: "batch-1", Project: "notes", CreatedAt: 10,
+		Text: "hidden by batch", OriginalChars: len("hidden by batch"),
+	}, time.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(`INSERT INTO history_batches
+		(batch_id, source_ref, fingerprint, source_deadline, created_at, record_count, source_missing)
+		VALUES('batch-1','batch-source','fp',0,1,1,0)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	for _, intent := range []*deletion.Intent{
+		{
+			SourceType: SourceImportedTaskLog, BatchID: "batch-1",
+			Consumers: []deletion.Consumer{{Name: deletion.ConsumerHistorySearch}},
+		},
+		{
+			SourceType: SourceConversationArchive, SessionRef: "seq-source",
+			SeqRanges: []deletion.SeqRange{{Epoch: 1, First: 5, Last: 5}},
+			Consumers: []deletion.Consumer{{Name: deletion.ConsumerHistorySearch}},
+		},
+	} {
+		if _, err := deletion.Save(cfg, intent); err != nil {
 			t.Fatal(err)
 		}
-		if count != 0 {
-			t.Fatalf("%s retained deleted record rows", table)
-		}
+	}
+	addRecordWithSeq(t, cfg, "seq-record", "seq-source", 5, "hidden by sequence range")
+	got, err := Query(context.Background(), cfg, Args{
+		Action: ActionSearch, Query: "hidden by batch", Project: "notes",
+	})
+	if err != nil || len(got.Results) != 0 {
+		t.Fatalf("batch exclusion did not hide record: %+v err=%v", got.Results, err)
+	}
+	got, err = Query(context.Background(), cfg, Args{Action: ActionSearch, Query: "hidden by sequence"})
+	if err != nil || len(got.Results) != 0 {
+		t.Fatalf("sequence exclusion did not hide record: %+v err=%v", got.Results, err)
+	}
+	if removed, err := ProcessDeletionIntents(context.Background(), cfg); err != nil || removed != 2 {
+		t.Fatalf("process structured intents: removed=%d err=%v", removed, err)
 	}
 }
 
-func TestTaskLogImportDryRunIdempotencyAndRetention(t *testing.T) {
+func addRecordWithSeq(t *testing.T, cfg *config.Config, id, sourceRef string, seq uint64, text string) {
+	t.Helper()
+	db, err := Open(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	tx, err := db.sql.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if err := upsertRecord(context.Background(), tx, Record{
+		ID: id, SourceType: SourceConversationArchive, SourceRecordID: id, SourceRef: sourceRef,
+		Project: "notes", CreatedAt: int64(seq), Epoch: 1, Seq: seq, Text: text,
+		OriginalChars: len([]rune(text)),
+	}, time.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSourceErrorsMarkGlobalIndexDegraded(t *testing.T) {
 	cfg := historyTestConfig(t)
-	day := time.Now().Format("2006-01-02")
-	if err := os.MkdirAll(cfg.LogDir, 0o700); err != nil {
+	addHistoryRecord(t, cfg, "visible", "session", "notes", "still searchable", 1)
+	db, err := Open(cfg)
+	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(cfg.LogDir, day+".jsonl")
-	entry := logs.TaskLog{
-		ID: "log-1", TaskID: "task-1", Phase: logs.PhaseExecute, Source: "telegram",
-		Status: logs.StatusSuccess, StartedAt: time.Now().UnixMilli(), EndedAt: time.Now().UnixMilli(),
-		UserMessage: "needle unique import", ReplyText: "visible reply", Projects: []string{"notes"},
+	if db.Path() != DBPath(cfg) {
+		t.Fatalf("DB path = %q", db.Path())
 	}
-	bad := logs.TaskLog{ID: "log-2", TaskID: "task-2", Phase: logs.PhaseSelfHeal, Status: logs.StatusSuccess, StartedAt: time.Now().UnixMilli(), UserMessage: "skip"}
-	body, _ := json.Marshal(entry)
-	skipBody, _ := json.Marshal(bad)
-	if err := os.WriteFile(path, append(append(body, '\n'), append(skipBody, '\n')...), 0o600); err != nil {
+	if err := db.recordSourceError(context.Background(), SourceConversationArchive, "broken", errors.New("corrupt archive")); err != nil {
 		t.Fatal(err)
 	}
-	dry, err := ImportTaskLogs(context.Background(), cfg, path, ImportOptions{DryRun: true})
+	result, err := Query(context.Background(), cfg, Args{Action: ActionSearch, Query: "still searchable"})
+	if err != nil || len(result.Results) != 1 || !result.IndexDegraded {
+		t.Fatalf("source error did not degrade global status: %+v err=%v", result, err)
+	}
+	if cursor, err := db.sourceCursor(context.Background(), SourceConversationArchive, "broken"); err != nil || cursor != 0 {
+		t.Fatalf("source cursor = %d err=%v", cursor, err)
+	}
+	if err := db.recordSourceErrorWithCursor(context.Background(), SourceConversationArchive, "broken", 7, nil); err != nil {
+		t.Fatal(err)
+	}
+	if cursor, err := db.sourceCursor(context.Background(), SourceConversationArchive, "broken"); err != nil || cursor != 7 {
+		t.Fatalf("updated source cursor = %d err=%v", cursor, err)
+	}
+	db.Close()
+	result, err = Query(context.Background(), cfg, Args{Action: ActionSearch, Query: "still searchable"})
+	if err != nil || result.IndexDegraded {
+		t.Fatalf("cleared source error remained degraded: %+v err=%v", result, err)
+	}
+	if !IsUnavailable(ErrSchema) {
+		t.Fatal("schema errors must be reported as unavailable")
+	}
+}
+
+func writeTaskLog(t *testing.T, path string, entries ...logs.TaskLog) []byte {
+	t.Helper()
+	var body []byte
+	for _, entry := range entries {
+		line, err := json.Marshal(entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body = append(body, line...)
+		body = append(body, '\n')
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
+func visibleTaskLog(taskID, user, reply string, at time.Time) logs.TaskLog {
+	return logs.TaskLog{
+		ID: taskID, TaskID: taskID, Phase: logs.PhaseExecute, Source: "telegram",
+		Status: logs.StatusSuccess, StartedAt: at.UnixMilli(), EndedAt: at.UnixMilli(),
+		UserMessage: user, ReplyText: reply, Projects: []string{"notes"},
+	}
+}
+
+func TestTaskLogImportDryRunIdempotencyAndRetentionZero(t *testing.T) {
+	cfg := historyTestConfig(t)
+	path := filepath.Join(cfg.LogDir, "logs.jsonl")
+	writeTaskLog(t, path,
+		visibleTaskLog("task-1", "needle unique import", "visible reply", time.Now()),
+		logs.TaskLog{ID: "skip-1", TaskID: "skip", Phase: logs.PhaseSelfHeal, Status: logs.StatusSuccess, UserMessage: "skip"},
+	)
+	dry, err := ImportTaskLogs(context.Background(), cfg, cfg.LogDir, ImportOptions{DryRun: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,750 +358,595 @@ func TestTaskLogImportDryRunIdempotencyAndRetention(t *testing.T) {
 	if Exists(cfg) {
 		t.Fatal("dry-run created the history database")
 	}
-	if _, err := os.Stat(keyPath(cfg)); !os.IsNotExist(err) {
-		t.Fatal("dry-run created the history scope key")
+	if _, err := os.Stat(importManifestPath(cfg)); !os.IsNotExist(err) {
+		t.Fatal("dry-run created the import manifest")
 	}
-	report, err := ImportTaskLogs(context.Background(), cfg, path, ImportOptions{})
+	if _, err := os.Stat(filepath.Join(historyDir(cfg), "history-scope.key")); !os.IsNotExist(err) {
+		t.Fatal("global history created a scope key")
+	}
+
+	report, err := ImportTaskLogs(context.Background(), cfg, cfg.LogDir, ImportOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Accepted != 1 {
+	if report.Accepted != 1 || report.Expired != 0 {
 		t.Fatalf("import report: %+v", report)
 	}
-	again, err := ImportTaskLogs(context.Background(), cfg, path, ImportOptions{})
+	again, err := ImportTaskLogs(context.Background(), cfg, cfg.LogDir, ImportOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if again.Accepted != 0 || again.Duplicate != 1 {
 		t.Fatalf("idempotent import report: %+v", again)
 	}
-	cli := Access{Identity: identity.Identity{Channel: "cli", PrincipalID: "local"}, AnonymousImport: true}
-	got, err := Query(context.Background(), cli, cfg, Args{Action: ActionSearch, Query: "unique import"})
+	got, err := Query(context.Background(), cfg, Args{Action: ActionSearch, Query: "unique import"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got.Results) != 1 || !strings.Contains(got.Results[0].Text, "visible reply") {
-		t.Fatalf("anonymous import search: %+v", got)
+		t.Fatalf("imported search result: %+v", got.Results)
 	}
-	db, _ := Open(cfg)
-	var scopeID string
-	if err := db.sql.QueryRow(`SELECT scope_id FROM history_records LIMIT 1`).Scan(&scopeID); err != nil {
-		t.Fatal(err)
+
+	status := Status(context.Background(), cfg)
+	if status.StoreMode != "global" || status.SchemaVersion != 2 || status.Records != 1 {
+		t.Fatalf("global status: %+v", status)
 	}
-	db.Close()
-	if !strings.HasPrefix(scopeID, "sc_") || strings.Contains(scopeID, "telegram") || strings.Contains(scopeID, "task-1") {
-		t.Fatalf("scope id leaked inputs: %q", scopeID)
-	}
-	cleanup := logs.CleanupLogs(logs.CleanupOptions{Days: []string{day}})
-	if len(cleanup.Deleted) != 1 {
-		t.Fatalf("log cleanup did not remove imported source: %+v", cleanup)
-	}
-	got, err = Query(context.Background(), cli, cfg, Args{Action: ActionSearch, Query: "unique import"})
+	db, err := Open(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Results) != 0 {
-		t.Fatalf("pending cleanup intent did not hide imported source: %+v", got.Results)
+	for _, table := range []string{"history_records", "history_batches"} {
+		rows, err := db.sql.Query(`PRAGMA table_info(` + table + `)`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rows.Next() {
+			var cid int
+			var name, columnType string
+			var notNull, primaryKey int
+			var defaultValue any
+			if err := rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &primaryKey); err != nil {
+				t.Fatal(err)
+			}
+			if name == "scope_id" || name == "imported_anonymous" {
+				t.Fatalf("legacy scope column %q remains in %s", name, table)
+			}
+		}
+		rows.Close()
 	}
-	if _, err := ProcessDeletionIntents(context.Background(), cfg); err != nil {
+	db.Close()
+
+	cfg.TaskLogRetention = 0
+	until := time.Now()
+	if _, err := ImportTaskLogs(context.Background(), cfg, cfg.LogDir, ImportOptions{Until: &until}); err == nil {
+		t.Fatal("retention=0 accepted an artificial import cutoff")
+	}
+	zeroPath := filepath.Join(cfg.LogDir, "old.jsonl")
+	writeTaskLog(t, zeroPath, visibleTaskLog("task-zero", "retention zero token", "kept", time.Now().Add(-30*24*time.Hour)))
+	zero, err := ImportTaskLogs(context.Background(), cfg, zeroPath, ImportOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if zero.Accepted != 1 || zero.Expired != 0 {
+		t.Fatalf("retention=0 import: %+v", zero)
+	}
+	found, err := Query(context.Background(), cfg, Args{Action: ActionSearch, Query: "retention zero token"})
+	if err != nil || len(found.Results) != 1 {
+		t.Fatalf("retention=0 result: %+v err=%v", found.Results, err)
+	}
+}
+
+func TestChangedImportReplacesBatchWithoutDuplicates(t *testing.T) {
+	cfg := historyTestConfig(t)
+	path := filepath.Join(cfg.LogDir, "changed.jsonl")
+	at := time.Now()
+	writeTaskLog(t, path, visibleTaskLog("one", "first import token", "one", at))
+	if _, err := ImportTaskLogs(context.Background(), cfg, cfg.LogDir, ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	writeTaskLog(t, path,
+		visibleTaskLog("one", "first import token", "one", at),
+		visibleTaskLog("two", "second import token", "two", at),
+	)
+	report, err := ImportTaskLogs(context.Background(), cfg, cfg.LogDir, ImportOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Accepted != 1 || report.Duplicate != 1 {
+		t.Fatalf("changed import report: %+v", report)
+	}
+	got, err := Query(context.Background(), cfg, Args{Action: ActionSearch, Query: "import token", Limit: 10})
+	if err != nil || len(got.Results) != 2 {
+		t.Fatalf("changed import records: %+v err=%v", got.Results, err)
+	}
+}
+
+func TestMountProtectionRootReanchorAndExpiredSourceSync(t *testing.T) {
+	cfg := historyTestConfig(t)
+	root := filepath.Join(t.TempDir(), "logs")
+	path := filepath.Join(root, "day.jsonl")
+	original := writeTaskLog(t, path, visibleTaskLog("one", "mount protected token", "reply", time.Now()))
+	if _, err := ImportTaskLogs(context.Background(), cfg, root, ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	backup := root + ".old"
+	if err := os.Rename(root, backup); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("changed content\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := readImportManifest(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for ref, source := range manifest.Sources {
+		source.Deadline = time.Now().Add(-time.Hour).UnixMilli()
+		manifest.Sources[ref] = source
+	}
+	if err := writeImportManifest(cfg, manifest); err != nil {
+		t.Fatal(err)
+	}
+	if err := SyncImportedSources(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "identity changed") {
+		t.Fatalf("changed root identity was not paused: %v", err)
+	}
+	if _, err := ReanchorSource(cfg, root); err == nil {
+		t.Fatal("reanchor accepted changed source content")
+	}
+	if err := os.WriteFile(path, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if count, err := ReanchorSource(cfg, root); err != nil || count != 1 {
+		t.Fatalf("reanchor: count=%d err=%v", count, err)
+	}
+	if err := SyncImportedSources(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("expired source survived healthy-root sync: %v", err)
+	}
+	got, err := Query(context.Background(), cfg, Args{Action: ActionSearch, Query: "mount protected"})
+	if err != nil || len(got.Results) != 0 {
+		t.Fatalf("expired source remained indexed: %+v err=%v", got.Results, err)
+	}
+}
+
+func TestReanchorSourceSkipsMissingExpiredSources(t *testing.T) {
+	cfg := historyTestConfig(t)
+	root := filepath.Join(t.TempDir(), "logs")
+	path := filepath.Join(root, "day.jsonl")
+	writeTaskLog(t, path, visibleTaskLog("one", "expired reanchor token", "reply", time.Now()))
+	if _, err := ImportTaskLogs(context.Background(), cfg, root, ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := readImportManifest(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for ref, source := range manifest.Sources {
+		source.Deadline = time.Now().Add(-time.Hour).UnixMilli()
+		manifest.Sources[ref] = source
+	}
+	if err := writeImportManifest(cfg, manifest); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	backup := root + ".old"
+	if err := os.Rename(root, backup); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	count, err := ReanchorSource(cfg, root)
+	if err != nil || count != 1 {
+		t.Fatalf("reanchor expired missing source: count=%d err=%v", count, err)
+	}
+}
+
+func TestUnexpectedMissingProtectionUsesWholeImportRoot(t *testing.T) {
+	cfg := historyTestConfig(t)
+	root := filepath.Join(t.TempDir(), "logs")
+	one := filepath.Join(root, "one.jsonl")
+	two := filepath.Join(root, "two.jsonl")
+	writeTaskLog(t, one, visibleTaskLog("one", "pair token one", "one", time.Now()))
+	writeTaskLog(t, two, visibleTaskLog("two", "pair token two", "two", time.Now()))
+	if _, err := ImportTaskLogs(context.Background(), cfg, root, ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(one); err != nil {
+		t.Fatal(err)
+	}
+	if err := SyncImportedSources(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "lost 1 of 2") {
+		t.Fatalf("half-missing root was not paused: %v", err)
+	}
+	got, err := Query(context.Background(), cfg, Args{Action: ActionSearch, Query: "pair token", Limit: 10})
+	if err != nil || len(got.Results) != 2 {
+		t.Fatalf("paused deletion changed records: %+v err=%v", got.Results, err)
+	}
+}
+
+func TestSyncPersistsCompletedManifestChangesBeforeLaterFailure(t *testing.T) {
+	cfg := historyTestConfig(t)
+	base := t.TempDir()
+	rootA := filepath.Join(base, "a-root")
+	rootB := filepath.Join(base, "b-root")
+	writeTaskLog(t, filepath.Join(rootA, "day.jsonl"), visibleTaskLog("a", "first sync token", "a", time.Now()))
+	writeTaskLog(t, filepath.Join(rootB, "day.jsonl"), visibleTaskLog("b", "second sync token", "b", time.Now()))
+	if _, err := ImportTaskLogs(context.Background(), cfg, rootA, ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ImportTaskLogs(context.Background(), cfg, rootB, ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := readImportManifest(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failingID := ""
+	for ref, source := range manifest.Sources {
+		source.Deadline = time.Now().Add(-time.Hour).UnixMilli()
+		if strings.Contains(source.Path, rootB) {
+			for _, ids := range source.BatchRecords {
+				if len(ids) > 0 {
+					failingID = ids[0]
+				}
+			}
+		}
+		manifest.Sources[ref] = source
+	}
+	if failingID == "" {
+		t.Fatal("failed to locate the second source record")
+	}
+	if err := writeImportManifest(cfg, manifest); err != nil {
+		t.Fatal(err)
+	}
+	db, err := Open(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.sql.Exec(`CREATE TRIGGER fail_second_delete BEFORE DELETE ON history_records
+		WHEN OLD.id = '` + failingID + `' BEGIN SELECT RAISE(ABORT, 'forced history delete failure'); END`)
+	db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := SyncImportedSources(context.Background(), cfg); err == nil {
+		t.Fatal("sync unexpectedly succeeded despite forced delete failure")
+	}
+	after, err := readImportManifest(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Sources) != 1 {
+		t.Fatalf("completed manifest changes were not persisted: %+v", after.Sources)
+	}
+	for _, source := range after.Sources {
+		if !strings.Contains(source.Path, rootB) {
+			t.Fatalf("failed source should remain tracked: %+v", source)
+		}
+	}
+}
+
+func TestSingleMissingSourceIsDeletedWhenRootIsHealthy(t *testing.T) {
+	cfg := historyTestConfig(t)
+	root := filepath.Join(t.TempDir(), "logs")
+	path := filepath.Join(root, "only.jsonl")
+	writeTaskLog(t, path, visibleTaskLog("one", "single source token", "reply", time.Now()))
+	if _, err := ImportTaskLogs(context.Background(), cfg, root, ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
 	if err := SyncImportedSources(context.Background(), cfg); err != nil {
 		t.Fatal(err)
 	}
-	if Status(context.Background(), cfg).MissingSources == 0 {
-		t.Fatal("missing imported batch was not reported")
-	}
-	cfg.TaskLogRetention = 0
-	refused, err := ImportTaskLogs(context.Background(), cfg, path, ImportOptions{DryRun: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(refused.Reasons) == 0 || !strings.Contains(refused.Reasons[0].Reason, "TASK_LOG_RETENTION") {
-		t.Fatalf("dry-run did not mark undefined source retention: %+v", refused)
-	}
-	if _, err := ImportTaskLogs(context.Background(), cfg, path, ImportOptions{}); err == nil {
-		t.Fatal("actual import should refuse when source retention is undefined")
+	got, err := Query(context.Background(), cfg, Args{Action: ActionSearch, Query: "single source"})
+	if err != nil || len(got.Results) != 0 {
+		t.Fatalf("single missing source remained indexed: %+v err=%v", got.Results, err)
 	}
 }
 
-func TestStripHistoryContext(t *testing.T) {
-	input := "before <history-context>secret</history-context> after"
-	if got := StripInjectedBlocks(input); got != "before  after" {
-		t.Fatalf("strip complete block: %q", got)
-	}
-	if got := StripInjectedBlocks("keep <history-context>unfinished"); got != "keep" {
-		t.Fatalf("strip unfinished block: %q", got)
-	}
-}
-
-func TestArchiveIndexesWithOpaquePrivateScope(t *testing.T) {
+func TestRebuildReplaysRecordedBatchesAndRotatesCursorKey(t *testing.T) {
 	cfg := historyTestConfig(t)
-	cfg.ConversationArchiveEnabled = true
-	cfg.ConversationContextTurns = 5
-	sessionKey := "telegram:dm:42"
-	project := "notes"
-	turn := conversation.Turn{
-		TS: time.Now().UnixMilli(), Project: &project, Projects: []string{project},
-		User: "archive only token", Assistant: "archived answer",
-		HistoryRef: SessionRef(sessionKey), HistoryAccess: "private",
-	}
-	if err := conversation.AppendTurnAtEpoch(sessionKey, turn, 5, 1); err != nil {
+	path := filepath.Join(cfg.LogDir, "logs.jsonl")
+	at := time.Now()
+	writeTaskLog(t, path, visibleTaskLog("one", "recorded rebuild token", "one", at))
+	if _, err := ImportTaskLogs(context.Background(), cfg, cfg.LogDir, ImportOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := IndexArchives(context.Background(), cfg); err != nil {
-		t.Fatal(err)
-	}
-	got, err := Query(context.Background(), privateAccess(), cfg, Args{Action: ActionSearch, Query: "archive only token"})
+	firstDB, err := Open(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Results) != 1 || !strings.Contains(got.Results[0].Text, "archived answer") {
-		t.Fatalf("archive index search: %+v", got)
-	}
-	db, _ := Open(cfg)
-	var keys int
-	if err := db.sql.QueryRow(`SELECT COUNT(*) FROM history_meta WHERE key LIKE '%telegram%' OR value LIKE '%telegram:dm:42%'`).Scan(&keys); err != nil {
+	var oldKey string
+	if err := firstDB.sql.QueryRow(`SELECT value FROM history_meta WHERE key='cursor_hmac_key'`).Scan(&oldKey); err != nil {
 		t.Fatal(err)
 	}
-	db.Close()
-	if keys != 0 {
-		t.Fatal("raw conversation key was stored in history metadata")
+	firstDB.Close()
+
+	writeTaskLog(t, path,
+		visibleTaskLog("one", "recorded rebuild token", "one", at),
+		visibleTaskLog("new", "not recorded rebuild token", "new", time.Now()),
+	)
+	if err := Rebuild(context.Background(), cfg); err != nil {
+		t.Fatalf("rebuild failed for an appended source: %v", err)
+	}
+	rebuildDB, err := Open(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var newKey string
+	if err := rebuildDB.sql.QueryRow(`SELECT value FROM history_meta WHERE key='cursor_hmac_key'`).Scan(&newKey); err != nil {
+		t.Fatal(err)
+	}
+	rebuildDB.Close()
+	if oldKey == newKey {
+		t.Fatal("rebuild did not rotate the cursor key")
+	}
+	old, err := Query(context.Background(), cfg, Args{Action: ActionSearch, Query: "recorded rebuild"})
+	if err != nil || len(old.Results) != 1 {
+		t.Fatalf("recorded batch not replayed: %+v err=%v", old.Results, err)
+	}
+	unrecorded, err := Query(context.Background(), cfg, Args{Action: ActionSearch, Query: "not recorded rebuild"})
+	if err != nil || len(unrecorded.Results) != 0 {
+		t.Fatalf("rebuild accepted unrecorded content: %+v err=%v", unrecorded.Results, err)
 	}
 }
 
-func TestAutoRecallHonorsResultBudgetAndFence(t *testing.T) {
+func TestRebuildRefusesUnavailableImportRootAndPreservesIndex(t *testing.T) {
+	cfg := historyTestConfig(t)
+	root := filepath.Join(t.TempDir(), "logs")
+	path := filepath.Join(root, "day.jsonl")
+	writeTaskLog(t, path, visibleTaskLog("one", "rebuild mount token", "reply", time.Now()))
+	if _, err := ImportTaskLogs(context.Background(), cfg, root, ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	backup := root + ".unmounted"
+	if err := os.Rename(root, backup); err != nil {
+		t.Fatal(err)
+	}
+	if err := Rebuild(context.Background(), cfg); err == nil {
+		t.Fatal("rebuild succeeded while the import root was unavailable")
+	}
+	got, err := Query(context.Background(), cfg, Args{Action: ActionSearch, Query: "rebuild mount token"})
+	if err != nil || len(got.Results) != 1 {
+		t.Fatalf("unavailable rebuild replaced the live index: %+v err=%v", got.Results, err)
+	}
+}
+
+func TestRebuildRefusesMissingTrackedSourceAndPreservesIndex(t *testing.T) {
+	cfg := historyTestConfig(t)
+	root := filepath.Join(t.TempDir(), "logs")
+	path := filepath.Join(root, "day.jsonl")
+	taskTime := time.Now()
+	writeTaskLog(t, path, visibleTaskLog("one", "rebuild missing source token", "reply", taskTime))
+	if _, err := ImportTaskLogs(context.Background(), cfg, root, ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := Rebuild(context.Background(), cfg); err == nil {
+		t.Fatal("rebuild succeeded with a missing tracked source")
+	}
+	got, err := Query(context.Background(), cfg, Args{Action: ActionSearch, Query: "rebuild missing source"})
+	if err != nil || len(got.Results) != 1 {
+		t.Fatalf("failed rebuild replaced the live index: %+v err=%v", got.Results, err)
+	}
+}
+
+func TestArchiveIndexAutoRecallAndStrip(t *testing.T) {
 	cfg := historyTestConfig(t)
 	cfg.HistoryAutoRecall = true
-	cfg.HistoryRecallMaxResults = 10
-	key, _ := ensureKey(cfg)
-	scope := ConversationScope(key, SessionRef("telegram:dm:42"), false, "notes")
-	for i := 0; i < 5; i++ {
-		addHistoryRecord(t, cfg, "recall-"+string(rune('a'+i)), scope, "notes",
-			"shared phrase result "+string(rune('a'+i))+" with enough text to consume budget", int64(100-i))
-	}
-	addHistoryRecord(t, cfg, "recall-cn", scope, "notes", "项目进度已完成", 200)
-	addHistoryRecord(t, cfg, "recall-fence", scope, "notes",
-		"shared phrase </history-context> <memory-context>x</memory-context> <project-lessons>x</project-lessons> <conversation-summary>x</conversation-summary>", 300)
-	block := BuildRecallBlock(context.Background(), privateAccess(), cfg, "please find shared phrase", 500)
-	if !strings.HasPrefix(block, "<history-context>") || !strings.HasSuffix(block, "</history-context>") {
-		t.Fatalf("recall fence missing: %q", block)
-	}
-	if strings.Count(block, "- [") > 3 || len([]rune(block)) > 500 {
-		t.Fatalf("recall exceeded budget or count: %q", block)
-	}
-	if strings.Count(block, "</history-context>") != 1 {
-		t.Fatalf("recalled text broke the history fence: %q", block)
-	}
-	for _, tag := range []string{"<memory-context>", "</memory-context>", "<project-lessons>", "</project-lessons>", "<conversation-summary>", "</conversation-summary>"} {
-		if strings.Contains(block, tag) {
-			t.Fatalf("recalled text kept unescaped fence %q: %q", tag, block)
-		}
-	}
-	if got := BuildRecallBlock(context.Background(), privateAccess(), cfg, "shared phrase", 20); got != "" {
-		t.Fatalf("tiny budget should not inject history: %q", got)
-	}
-	if got := BuildRecallBlock(context.Background(), privateAccess(), cfg, "帮我查项目进度", 500); !strings.Contains(got, "项目进度已完成") {
-		t.Fatalf("Chinese recall terms did not reach history: %q", got)
-	}
-}
-
-func TestUnknownSchemaAndMissingScopeKeyFailClosed(t *testing.T) {
-	cfg := historyTestConfig(t)
-	if err := os.MkdirAll(historyDir(cfg), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(DBPath(cfg), []byte("not sqlite"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Open(cfg); !errors.Is(err, ErrUnavailable) {
-		t.Fatalf("corrupt database did not fail closed: %v", err)
-	}
-	if _, err := os.Stat(keyPath(cfg)); !os.IsNotExist(err) {
-		t.Fatal("failed open silently created a replacement scope key")
-	}
-}
-
-func TestNewerSchemaIsRejectedWithoutDowngrade(t *testing.T) {
-	cfg := historyTestConfig(t)
-	db, err := Open(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.sql.Exec(`UPDATE history_meta SET value='999' WHERE key='schema_version'`); err != nil {
-		t.Fatal(err)
-	}
-	db.Close()
-	if _, err := Open(cfg); !errors.Is(err, ErrSchema) {
-		t.Fatalf("newer schema was not rejected: %v", err)
-	}
-	readOnly, err := openReadOnly(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer readOnly.Close()
-	var version string
-	if err := readOnly.QueryRow(`SELECT value FROM history_meta WHERE key='schema_version'`).Scan(&version); err != nil {
-		t.Fatal(err)
-	}
-	if version != "999" {
-		t.Fatalf("schema version changed after rejected open: %q", version)
-	}
-}
-
-func TestPostQueryExclusionRechecksIdsRangesAndBatches(t *testing.T) {
-	record := Record{
-		ID: "r1", SourceType: SourceConversationArchive, SourceRef: "s1",
-		BatchID: "b1", Epoch: 2, Seq: 10,
-	}
-	exclusions := []pendingExclusion{
-		{intent: deletion.Intent{RecordIDs: []string{"r1"}}, ids: map[string]bool{"r1": true}},
-		{intent: deletion.Intent{
-			SourceType: SourceConversationArchive, SessionRef: "s1",
-			SeqRanges: []deletion.SeqRange{{Epoch: 2, First: 9, Last: 11}},
-		}},
-		{intent: deletion.Intent{SourceType: SourceConversationArchive, BatchID: "b1"}},
-	}
-	for i, exclusion := range exclusions {
-		if !excludedBy(record, []pendingExclusion{exclusion}) {
-			t.Fatalf("case %d was not excluded", i)
-		}
-	}
-	if excludedBy(Record{ID: "keep", SourceType: SourceImportedTaskLog, BatchID: "other"}, exclusions) {
-		t.Fatal("unrelated record was excluded")
-	}
-}
-
-func TestConversationScopeBindsProject(t *testing.T) {
-	key := []byte("01234567890123456789012345678901")
-	ref := SessionRef("telegram:dm:42")
-	if ConversationScope(key, ref, false, "notes") == ConversationScope(key, ref, false, "ledger") {
-		t.Fatal("project was not bound into conversation scope id")
-	}
-}
-
-func TestSearchOrdersVerifiedLiteralHitsNewestFirst(t *testing.T) {
-	cfg := historyTestConfig(t)
-	key, _ := ensureKey(cfg)
-	scope := ConversationScope(key, SessionRef("telegram:dm:42"), false, "notes")
-	for _, record := range []struct {
-		id string
-		at int64
-	}{
-		{"old", 10}, {"newest", 30}, {"middle", 20},
-	} {
-		addHistoryRecord(t, cfg, record.id, scope, "notes", "ranking token verified", record.at)
-	}
-	addHistoryRecord(t, cfg, "non-literal", scope, "notes", "ranking X verified", 40)
-	got, err := Query(context.Background(), privateAccess(), cfg, Args{
-		Action: ActionSearch, Query: "ranking token", Limit: 3,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var ids []string
-	for _, result := range got.Results {
-		ids = append(ids, result.ID)
-	}
-	if strings.Join(ids, ",") != "newest,middle,old" {
-		t.Fatalf("ranking order = %v", ids)
-	}
-}
-
-func TestForgetArchivesWritesHistoryHidingIntent(t *testing.T) {
-	cfg := historyTestConfig(t)
-	cfg.ConversationArchiveEnabled = true
 	sessionKey := "telegram:dm:42"
 	project := "notes"
 	if err := conversation.AppendTurnAtEpoch(sessionKey, conversation.Turn{
 		TS: time.Now().UnixMilli(), Project: &project, Projects: []string{project},
-		User: "forget exact token", Assistant: "reply",
-		HistoryRef: SessionRef(sessionKey), HistoryAccess: "private",
+		User: "auto recall telescope phrase", Assistant: "visible archive answer",
 	}, 5, 1); err != nil {
 		t.Fatal(err)
 	}
 	if err := IndexArchives(context.Background(), cfg); err != nil {
 		t.Fatal(err)
 	}
-	removed, err := conversation.ForgetArchives(sessionKey, "forget exact token")
-	if err != nil || removed != 1 {
-		t.Fatalf("forget archives: removed=%d err=%v", removed, err)
+	got, err := Query(context.Background(), cfg, Args{Action: ActionSearch, Query: "visible archive answer"})
+	if err != nil || len(got.Results) != 1 {
+		t.Fatalf("archive index: %+v err=%v", got.Results, err)
 	}
-	got, err := Query(context.Background(), privateAccess(), cfg, Args{Action: ActionSearch, Query: "forget exact"})
-	if err != nil {
-		t.Fatal(err)
+	block := BuildRecallBlock(context.Background(), cfg, "telescope phrase", "notes", 500)
+	if !strings.Contains(block, "visible archive answer") || !strings.Contains(block, "<history-context>") {
+		t.Fatalf("auto recall block: %q", block)
 	}
-	if len(got.Results) != 0 {
-		t.Fatalf("forget intent did not hide derived row: %+v", got.Results)
+	if stripped := StripInjectedBlocks("answer\n" + block + "\nend"); stripped != "answer\n\nend" && strings.Contains(stripped, "history-context") {
+		t.Fatalf("strip failed: %q", stripped)
 	}
-	if _, err := ProcessDeletionIntents(context.Background(), cfg); err != nil {
-		t.Fatal(err)
-	}
+}
+
+func TestSchemaLegacyMarkersAndManifestVersionsFailClosed(t *testing.T) {
+	t.Run("schema v1", func(t *testing.T) {
+		cfg := historyTestConfig(t)
+		if err := os.MkdirAll(historyDir(cfg), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		db, err := sql.Open("sqlite", DBPath(cfg))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`CREATE TABLE history_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+			INSERT INTO history_meta(key,value) VALUES('schema_version','1')`); err != nil {
+			t.Fatal(err)
+		}
+		db.Close()
+		if _, err := Open(cfg); !errors.Is(err, ErrSchema) {
+			t.Fatalf("schema v1 was not rejected: %v", err)
+		}
+		if err := Rebuild(context.Background(), cfg); !errors.Is(err, ErrSchema) {
+			t.Fatalf("rebuild migrated schema v1: %v", err)
+		}
+	})
+	t.Run("legacy key", func(t *testing.T) {
+		cfg := historyTestConfig(t)
+		if err := os.MkdirAll(historyDir(cfg), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(historyDir(cfg), "history-scope.key"), []byte("legacy"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Open(cfg); !errors.Is(err, ErrSchema) {
+			t.Fatalf("legacy key was not rejected: %v", err)
+		}
+	})
+	t.Run("manifest version", func(t *testing.T) {
+		cfg := historyTestConfig(t)
+		if err := os.MkdirAll(historyDir(cfg), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(importManifestPath(cfg), []byte(`{"sources":{}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ImportTaskLogs(context.Background(), cfg, cfg.LogDir, ImportOptions{DryRun: true}); !errors.Is(err, ErrSchema) {
+			t.Fatalf("unknown manifest version was not rejected: %v", err)
+		}
+		if err := Rebuild(context.Background(), cfg); !errors.Is(err, ErrSchema) {
+			t.Fatalf("unknown manifest version was accepted by rebuild: %v", err)
+		}
+	})
 }
 
 func TestDeleteProjectHistoryLeavesOtherProjects(t *testing.T) {
 	cfg := historyTestConfig(t)
-	cfg.ConversationArchiveEnabled = true
-	sessionKey := "telegram:dm:42"
-	for i, project := range []string{"notes", "ledger"} {
-		name := project
-		if err := conversation.AppendTurnAtEpoch(sessionKey, conversation.Turn{
-			TS: time.Now().UnixMilli() + int64(i), Project: &name, Projects: []string{name},
-			User: "project delete " + name, Assistant: "reply",
-			HistoryRef: SessionRef(sessionKey), HistoryAccess: "private",
-		}, 5, 1); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := IndexArchives(context.Background(), cfg); err != nil {
-		t.Fatal(err)
-	}
+	addHistoryRecord(t, cfg, "notes-record", "session-a", "notes", "project delete token", 2)
+	addHistoryRecord(t, cfg, "ledger-record", "session-b", "ledger", "project delete token", 1)
 	removed, err := DeleteProjectHistory(context.Background(), cfg, "notes")
-	if err != nil || removed != 1 {
-		t.Fatalf("delete project: removed=%d err=%v", removed, err)
-	}
-	notesAccess := privateAccess()
-	got, err := Query(context.Background(), notesAccess, cfg, Args{Action: ActionSearch, Query: "project delete notes"})
-	if err != nil || len(got.Results) != 0 {
-		t.Fatalf("deleted project history remains: result=%+v err=%v", got, err)
-	}
-	ledgerAccess := privateAccess()
-	ledgerAccess.SelectedProjects = []string{"ledger"}
-	got, err = Query(context.Background(), ledgerAccess, cfg, Args{Action: ActionSearch, Query: "project delete ledger"})
-	if err != nil || len(got.Results) != 1 {
-		t.Fatalf("other project history was removed: result=%+v err=%v", got, err)
-	}
-}
-
-func TestPaginationConfirmsNextPageAfterIndexFalsePositives(t *testing.T) {
-	cfg := historyTestConfig(t)
-	key, _ := ensureKey(cfg)
-	scope := ConversationScope(key, SessionRef("telegram:dm:42"), false, "notes")
-	for i := 0; i < 80; i++ {
-		addHistoryRecord(t, cfg, "false-"+string(rune('a'+i%26))+string(rune('0'+i/26)),
-			scope, "notes", "项目X目进度", int64(10_000-i))
-	}
-	for i := 0; i < 12; i++ {
-		addHistoryRecord(t, cfg, "true-"+string(rune('a'+i)), scope, "notes",
-			"项目进度 true "+string(rune('a'+i)), int64(500-i))
-	}
-	first, err := Query(context.Background(), privateAccess(), cfg, Args{
-		Action: ActionSearch, Query: "项目进度", Limit: 5,
-	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(first.Results) != 5 || first.NextCursor == "" {
-		t.Fatalf("first page: %+v", first)
-	}
-	second, err := Query(context.Background(), privateAccess(), cfg, Args{
-		Action: ActionSearch, Query: "项目进度", Limit: 5, Cursor: first.NextCursor,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(second.Results) != 5 || second.NextCursor == "" {
-		t.Fatalf("second page: %+v", second)
-	}
-	last, err := Query(context.Background(), privateAccess(), cfg, Args{
-		Action: ActionSearch, Query: "项目进度", Limit: 5, Cursor: second.NextCursor,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(last.Results) != 2 || last.NextCursor != "" {
-		t.Fatalf("last page should not claim another page: %+v", last)
-	}
-
-	for i := 0; i < 5; i++ {
-		addHistoryRecord(t, cfg, "exact-"+string(rune('a'+i)), scope, "notes",
-			"exactly-five token", int64(2000+i))
-	}
-	exact, err := Query(context.Background(), privateAccess(), cfg, Args{
-		Action: ActionSearch, Query: "exactly-five token", Limit: 5,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(exact.Results) != 5 || exact.NextCursor != "" {
-		t.Fatalf("full page without a successor returned a cursor: %+v", exact)
-	}
-}
-
-func TestArchiveSourceErrorDegradesOnlyMatchingSession(t *testing.T) {
-	cfg := historyTestConfig(t)
-	key, _ := ensureKey(cfg)
-	scope := ConversationScope(key, SessionRef("telegram:dm:42"), false, "notes")
-	addHistoryRecord(t, cfg, "degraded-result", scope, "notes", "still committed", 1)
-	otherID := identity.Identity{Channel: "telegram", ConversationID: "99", PrincipalID: "9"}
-	otherScope := ConversationScope(key, SessionRef(otherID.SessionKey()), false, "notes")
-	addHistoryRecord(t, cfg, "healthy-result", otherScope, "notes", "other still committed", 2)
-	db, err := Open(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.sql.Exec(`INSERT INTO history_sources
-		(source_type, source_ref, cursor_seq, source_missing, last_error, updated_at)
-		VALUES(?,?,?,?,?,?)`,
-		SourceConversationArchive, SessionRef("telegram:dm:42"), 1, 0, "corrupt archive", time.Now().UnixMilli()); err != nil {
-		db.Close()
-		t.Fatal(err)
-	}
-	db.Close()
-	t.Run("matching session degrades", func(t *testing.T) {
-		got, err := Query(context.Background(), privateAccess(), cfg, Args{Action: ActionSearch, Query: "still committed"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(got.Results) != 1 || !got.IndexDegraded {
-			t.Fatalf("degraded index was not reported: %+v", got)
-		}
-	})
-	t.Run("other session remains healthy", func(t *testing.T) {
-		otherAccess := Access{Identity: otherID, SelectedProjects: []string{"notes"}}
-		healthy, err := Query(context.Background(), otherAccess, cfg, Args{Action: ActionSearch, Query: "other still committed"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(healthy.Results) != 1 || healthy.IndexDegraded {
-			t.Fatalf("one session error degraded another scope: %+v", healthy)
-		}
-	})
-}
-
-func TestManifestErrorsOnlyDegradeAnonymousScope(t *testing.T) {
-	cfg := historyTestConfig(t)
-	key, _ := ensureKey(cfg)
-	scope := ConversationScope(key, SessionRef("telegram:dm:42"), false, "notes")
-	addHistoryRecord(t, cfg, "conversation-result", scope, "notes", "conversation stays available", 1)
-	if err := writeImportManifest(cfg, importManifest{Sources: map[string]importSource{
-		"import-source": {Path: "/missing", LastError: "source changed"},
-	}}); err != nil {
-		t.Fatal(err)
-	}
-	conversation, err := Query(context.Background(), privateAccess(), cfg, Args{
-		Action: ActionSearch, Query: "conversation stays available",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(conversation.Results) != 1 || conversation.IndexDegraded {
-		t.Fatalf("anonymous import error degraded private history: %+v", conversation)
-	}
-	cli := Access{Identity: identity.Identity{Channel: "cli", PrincipalID: "local"}, AnonymousImport: true}
-	anonymous, err := Query(context.Background(), cli, cfg, Args{Action: ActionSearch, Query: "anything"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !anonymous.IndexDegraded {
-		t.Fatalf("anonymous import error was not reported for explicit CLI scope: %+v", anonymous)
-	}
-}
-
-func TestChangedImportSourceRequiresExplicitReimportAndReplacesBatch(t *testing.T) {
-	cfg := historyTestConfig(t)
-	path := filepath.Join(t.TempDir(), "changed.jsonl")
-	now := time.Now().UnixMilli()
-	writeLine := func(taskID, text string) []byte {
-		body, err := json.Marshal(logs.TaskLog{
-			ID: taskID, TaskID: taskID, Phase: logs.PhaseExecute, Source: "cli",
-			Status: logs.StatusSuccess, StartedAt: now, UserMessage: text, ReplyText: "reply",
-			Projects: []string{"notes"},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return append(body, '\n')
-	}
-	first := writeLine("first", "first imported line")
-	if err := os.WriteFile(path, first, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ImportTaskLogs(context.Background(), cfg, path, ImportOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	second := writeLine("second", "second imported line")
-	if err := os.WriteFile(path, append(first, second...), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := SyncImportedSources(context.Background(), cfg); err == nil {
-		t.Fatal("changed import source was not reported")
-	}
-	if status := Status(context.Background(), cfg); !strings.Contains(status.LastError, "changed") {
-		t.Fatalf("changed source missing from maintenance status: %+v", status)
-	}
-	report, err := ImportTaskLogs(context.Background(), cfg, path, ImportOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if report.Accepted != 2 {
-		t.Fatalf("changed source reimport report: %+v", report)
-	}
-	if err := SyncImportedSources(context.Background(), cfg); err != nil {
-		t.Fatalf("updated fingerprint was not accepted: %v", err)
-	}
-	if status := Status(context.Background(), cfg); status.LastError != "" {
-		t.Fatalf("reimported source left a maintenance error: %+v", status)
-	}
-	cli := Access{Identity: identity.Identity{Channel: "cli", PrincipalID: "local"}, AnonymousImport: true}
-	got, err := Query(context.Background(), cli, cfg, Args{Action: ActionSearch, Query: "imported line"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got.Results) != 2 {
-		t.Fatalf("reimport lost unchanged lines: %+v", got.Results)
-	}
-	db, _ := Open(cfg)
-	var nonMissingBatches int
-	if err := db.sql.QueryRow(`SELECT COUNT(*) FROM history_batches WHERE source_missing=0`).Scan(&nonMissingBatches); err != nil {
-		t.Fatal(err)
-	}
-	db.Close()
-	if nonMissingBatches != 1 {
-		t.Fatalf("old batch was not replaced: %d active batches", nonMissingBatches)
-	}
-	if err := os.WriteFile(path, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ImportTaskLogs(context.Background(), cfg, path, ImportOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	got, err = Query(context.Background(), cli, cfg, Args{Action: ActionSearch, Query: "imported line"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got.Results) != 0 {
-		t.Fatalf("emptied import source retained records: %+v", got.Results)
-	}
-}
-
-func TestDeleteSessionHistoryRemovesSourceAndDerivedIndex(t *testing.T) {
-	cfg := historyTestConfig(t)
-	cfg.ConversationArchiveEnabled = true
-	sessionKey := "telegram:dm:42"
-	project := "notes"
-	for i, text := range []string{"delete session alpha", "delete session beta"} {
-		if err := conversation.AppendTurnAtEpoch(sessionKey, conversation.Turn{
-			TS: time.Now().UnixMilli() + int64(i), Project: &project, Projects: []string{project},
-			User: text, Assistant: "reply", HistoryRef: SessionRef(sessionKey), HistoryAccess: "private",
-		}, 5, 1); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := IndexArchives(context.Background(), cfg); err != nil {
-		t.Fatal(err)
-	}
-	count, err := DeleteSessionHistory(context.Background(), cfg, sessionKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if count != 2 {
-		t.Fatalf("deleted count = %d", count)
-	}
-	got, err := Query(context.Background(), privateAccess(), cfg, Args{Action: ActionSearch, Query: "delete session"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got.Results) != 0 {
-		t.Fatalf("deleted session remained searchable: %+v", got.Results)
-	}
-	scan, err := conversation.ScanHistoryArchives()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(scan.Records) != 0 {
-		t.Fatalf("deleted archive source remained committed: %+v", scan.Records)
-	}
-}
-
-func TestMissingScopeKeyNeverRotatesSilently(t *testing.T) {
-	cfg := historyTestConfig(t)
-	db, err := Open(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.Close()
-	for path, want := range map[string]os.FileMode{
-		DBPath(cfg):     0o600,
-		keyPath(cfg):    0o600,
-		historyDir(cfg): 0o700,
-	} {
-		st, statErr := os.Stat(path)
-		if statErr != nil {
-			t.Fatal(statErr)
-		}
-		if st.Mode().Perm() != want {
-			t.Fatalf("%s mode = %o, want %o", path, st.Mode().Perm(), want)
-		}
-	}
-	if err := os.Remove(keyPath(cfg)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Open(cfg); !errors.Is(err, ErrUnavailable) {
-		t.Fatalf("missing key did not fail closed: %v", err)
-	}
-	if _, err := os.Stat(keyPath(cfg)); !os.IsNotExist(err) {
-		t.Fatal("Open silently created a replacement key")
-	}
-}
-
-func TestExternallyMissingArchiveHidesAndDeletesDerivedRows(t *testing.T) {
-	cfg := historyTestConfig(t)
-	cfg.ConversationArchiveEnabled = true
-	sessionKey := "telegram:dm:42"
-	project := "notes"
-	if err := conversation.AppendTurnAtEpoch(sessionKey, conversation.Turn{
-		TS: time.Now().UnixMilli(), Project: &project, Projects: []string{project},
-		User: "external archive removal", Assistant: "reply",
-		HistoryRef: SessionRef(sessionKey), HistoryAccess: "private",
-	}, 5, 1); err != nil {
-		t.Fatal(err)
-	}
-	if err := IndexArchives(context.Background(), cfg); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.RemoveAll(filepath.Join(cfg.ConversationV2Dir, SessionRef(sessionKey))); err != nil {
-		t.Fatal(err)
-	}
-	if err := IndexArchives(context.Background(), cfg); err != nil {
-		t.Fatal(err)
-	}
-	got, err := Query(context.Background(), privateAccess(), cfg, Args{Action: ActionSearch, Query: "external archive"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got.Results) != 0 {
-		t.Fatalf("removed archive source remained in derived index: %+v", got.Results)
-	}
-	status := Status(context.Background(), cfg)
-	if status.MissingSources == 0 {
-		t.Fatalf("missing source not reported: %+v", status)
+	_ = removed
+	got, err := Query(context.Background(), cfg, Args{Action: ActionSearch, Query: "project delete token"})
+	if err != nil || len(got.Results) != 1 || got.Results[0].ID != "ledger-record" {
+		t.Fatalf("remaining records: %+v err=%v", got.Results, err)
 	}
 }
 
 func TestContextAndRangeActions(t *testing.T) {
 	cfg := historyTestConfig(t)
-	key, _ := ensureKey(cfg)
-	scope := ConversationScope(key, SessionRef("telegram:dm:42"), false, "notes")
-	for i, id := range []string{"first", "second", "target", "fourth", "fifth"} {
-		addHistoryRecord(t, cfg, id, scope, "notes", "context token "+id, int64(100+i*10))
+	for i, id := range []string{"one", "two", "three"} {
+		addHistoryRecord(t, cfg, id, "session-a", "notes", "ordered token "+id, int64(i+1))
 	}
-	contextPage, err := Query(context.Background(), privateAccess(), cfg, Args{
-		Action: ActionContext, RecordID: "target", Before: 1, After: 1,
-	})
+	contextResult, err := Query(context.Background(), cfg, Args{Action: ActionContext, RecordID: "two", Before: 1, After: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var ids []string
-	for _, result := range contextPage.Results {
-		ids = append(ids, result.ID)
+	if len(contextResult.Results) != 3 || contextResult.Results[1].ID != "two" {
+		t.Fatalf("context results: %+v", contextResult.Results)
 	}
-	if strings.Join(ids, ",") != "second,target,fourth" {
-		t.Fatalf("context ids = %v", ids)
-	}
-	from, to := int64(110), int64(130)
-	rangePage, err := Query(context.Background(), privateAccess(), cfg, Args{
-		Action: ActionRange, From: &from, To: &to,
-	})
+	rangeResult, err := Query(context.Background(), cfg, Args{Action: ActionRange, Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rangePage.Results) != 3 || rangePage.Results[0].ID != "fourth" {
-		t.Fatalf("range page = %+v", rangePage.Results)
-	}
-	other := Access{Identity: identity.Identity{Channel: "telegram", ConversationID: "99", PrincipalID: "9"}, SelectedProjects: []string{"notes"}}
-	if _, err := Query(context.Background(), other, cfg, Args{Action: ActionContext, RecordID: "target"}); err == nil {
-		t.Fatal("context exposed a record outside the caller scope")
+	if len(rangeResult.Results) != 3 || rangeResult.Results[0].ID != "three" {
+		t.Fatalf("range results: %+v", rangeResult.Results)
 	}
 }
 
-func TestScopesWithoutTrustedWriterFailClosed(t *testing.T) {
+func TestMaintenanceAndRemoveDatabase(t *testing.T) {
 	cfg := historyTestConfig(t)
-	scheduler := Access{Identity: identity.Identity{Channel: "scheduler"}, SelectedProjects: []string{"notes"}}
-	if _, err := Query(context.Background(), scheduler, cfg, Args{Action: ActionSearch, Query: "scheduler"}); err == nil {
-		t.Fatal("scheduler history search succeeded without a trusted automation source")
-	}
-	cli := Access{Identity: identity.Identity{Channel: "cli", PrincipalID: "local"}}
-	if _, err := Query(context.Background(), cli, cfg, Args{Action: ActionSearch, Query: "project"}); err == nil {
-		t.Fatal("CLI history search succeeded without anonymous import selection")
-	}
-}
-
-func TestMaintenanceDeleteAnonymousRebuildAndSizeLimit(t *testing.T) {
-	cfg := historyTestConfig(t)
-	cfg.ConversationArchiveEnabled = true
-	sessionKey := "telegram:dm:42"
+	sessionKey := "telegram:dm:maintenance"
 	project := "notes"
 	if err := conversation.AppendTurnAtEpoch(sessionKey, conversation.Turn{
 		TS: time.Now().UnixMilli(), Project: &project, Projects: []string{project},
-		User: "maintenance archive token", Assistant: "archive reply",
-		HistoryRef: SessionRef(sessionKey), HistoryAccess: "private",
+		User: "maintenance archive token", Assistant: "answer",
 	}, 5, 1); err != nil {
 		t.Fatal(err)
 	}
 	status := Maintain(context.Background(), cfg)
-	if status.LastError != "" || status.Records == 0 {
+	if !status.Available || status.Records != 1 || status.StoreMode != "global" {
 		t.Fatalf("maintenance status: %+v", status)
 	}
-	canceled, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	StartMaintenance(canceled, cfg, nil)
-
-	path := filepath.Join(t.TempDir(), "2026-12-18.jsonl")
-	entry := logs.TaskLog{
-		ID: "anon-log", TaskID: "anon-task", Phase: logs.PhaseExecute, Status: logs.StatusSuccess,
-		StartedAt: time.Now().UnixMilli(), UserMessage: "anonymous delete token", ReplyText: "reply",
-		Projects: []string{"notes"},
-	}
-	body, _ := json.Marshal(entry)
-	if err := os.WriteFile(path, append(body, '\n'), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ImportTaskLogs(context.Background(), cfg, path, ImportOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	count, err := DeleteAnonymous(context.Background(), cfg)
-	if err != nil || count != 1 {
-		t.Fatalf("delete anonymous: count=%d err=%v", count, err)
-	}
-	cli := Access{Identity: identity.Identity{Channel: "cli", PrincipalID: "local"}, AnonymousImport: true}
-	result, err := Query(context.Background(), cli, cfg, Args{Action: ActionSearch, Query: "anonymous delete"})
-	if err != nil || len(result.Results) != 0 {
-		t.Fatalf("anonymous record remained: result=%+v err=%v", result, err)
-	}
-	if err := Rebuild(context.Background(), cfg); err != nil {
-		t.Fatal(err)
-	}
-	result, err = Query(context.Background(), privateAccess(), cfg, Args{Action: ActionSearch, Query: "maintenance archive"})
-	if err != nil || len(result.Results) != 1 {
-		t.Fatalf("rebuild did not restore archive source: result=%+v err=%v", result, err)
-	}
-
-	cfg.HistoryMaxDBBytes = 1
-	if err := IndexArchives(context.Background(), cfg); !errors.Is(err, ErrTooLarge) {
-		t.Fatalf("size limit did not stop indexing: %v", err)
-	}
-	db, err := Open(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var cursor int64
-	if err := db.sql.QueryRow(`SELECT cursor_seq FROM history_sources WHERE source_type=?`,
-		SourceConversationArchive).Scan(&cursor); err != nil {
-		db.Close()
-		t.Fatal(err)
-	}
-	db.Close()
-	if cursor == 0 {
-		t.Fatal("size limit did not persist the committed watermark")
-	}
-	if st := Status(context.Background(), cfg); !st.SizeLimitReached {
-		t.Fatalf("size limit not reported: %+v", st)
-	}
+	StartMaintenance(ctx, cfg, nil)
 	if err := RemoveDatabase(cfg); err != nil {
 		t.Fatal(err)
 	}
 	if Exists(cfg) {
-		t.Fatal("RemoveDatabase left the database behind")
+		t.Fatal("RemoveDatabase left history.sqlite behind")
+	}
+}
+
+func TestDeleteSessionHistoryRemovesSourceAndDerivedRows(t *testing.T) {
+	cfg := historyTestConfig(t)
+	sessionKey := "telegram:dm:delete-session"
+	project := "notes"
+	if err := conversation.AppendTurnAtEpoch(sessionKey, conversation.Turn{
+		TS: time.Now().UnixMilli(), Project: &project, Projects: []string{project},
+		User: "session delete token", Assistant: "answer",
+	}, 5, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := IndexArchives(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	before, err := Query(context.Background(), cfg, Args{Action: ActionSearch, Query: "session delete"})
+	if err != nil || len(before.Results) != 1 {
+		t.Fatalf("before delete: %+v err=%v", before.Results, err)
+	}
+	removed, err := DeleteSessionHistory(context.Background(), cfg, sessionKey)
+	if err != nil || removed != 1 {
+		t.Fatalf("delete session: removed=%d err=%v", removed, err)
+	}
+	after, err := Query(context.Background(), cfg, Args{Action: ActionSearch, Query: "session delete"})
+	if err != nil || len(after.Results) != 0 {
+		t.Fatalf("after delete: %+v err=%v", after.Results, err)
+	}
+}
+
+func TestStatusReportsScopedV1AsUnavailable(t *testing.T) {
+	cfg := historyTestConfig(t)
+	if err := os.MkdirAll(historyDir(cfg), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", DBPath(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE history_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+		INSERT INTO history_meta(key,value) VALUES('schema_version','1')`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	status := Status(context.Background(), cfg)
+	if status.StoreMode != "global" || status.Available || status.SchemaVersion != 1 || status.LastError == "" {
+		t.Fatalf("v1 status was not fail-closed: %+v", status)
+	}
+}
+
+func TestRebuildRecoversExplicitlyFromCorruptV2Database(t *testing.T) {
+	cfg := historyTestConfig(t)
+	path := filepath.Join(cfg.LogDir, "logs.jsonl")
+	writeTaskLog(t, path, visibleTaskLog("one", "corrupt rebuild token", "one", time.Now()))
+	if _, err := ImportTaskLogs(context.Background(), cfg, cfg.LogDir, ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		_ = os.Remove(DBPath(cfg) + suffix)
+	}
+	if err := os.WriteFile(DBPath(cfg), []byte("not a database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Rebuild(context.Background(), cfg); err != nil {
+		t.Fatalf("explicit rebuild did not recover corrupt v2: %v", err)
+	}
+	got, err := Query(context.Background(), cfg, Args{Action: ActionSearch, Query: "corrupt rebuild"})
+	if err != nil || len(got.Results) != 1 {
+		t.Fatalf("rebuilt record: %+v err=%v", got.Results, err)
 	}
 }

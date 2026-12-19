@@ -56,7 +56,6 @@ type ProposalProvenance struct {
 	SourceTaskID   string `json:"source_task_id,omitempty"`
 	PrincipalID    string `json:"principal_id,omitempty"`
 	ConversationID string `json:"conversation_id,omitempty"`
-	IsGroup        bool   `json:"is_group,omitempty"`
 	OwnerKey       string `json:"owner_key,omitempty"`
 }
 
@@ -258,9 +257,6 @@ func proposalMaxPending(cfg *config.Config) int {
 
 func actorKey(id identity.Identity) string {
 	ch := strings.ToLower(strings.TrimSpace(id.Channel))
-	if (ch == "telegram" || ch == "wechat") && id.IsGroup {
-		return ch + ":group:" + strings.TrimSpace(id.ConversationID)
-	}
 	return ch + ":" + strings.TrimSpace(id.PrincipalID)
 }
 
@@ -275,7 +271,6 @@ func provenanceForProposal(acc Access, source ProposalSource, cfg *config.Config
 		Source:         strings.ToLower(strings.TrimSpace(id.Channel)),
 		PrincipalID:    strings.TrimSpace(id.PrincipalID),
 		ConversationID: strings.TrimSpace(id.ConversationID),
-		IsGroup:        id.IsGroup,
 		OwnerKey:       canonicalOwner(id, cfg),
 	}
 }
@@ -309,14 +304,6 @@ func canManage(acc Access, p *Proposal, cfg *config.Config) bool {
 		if !Readable(acc, ns, cfg) {
 			return false
 		}
-		if id.IsGroup {
-			// Groups may only decide their own personal proposals, and only when explicit group
-			// personal writes are enabled.
-			if ns.Scope != ScopePersonal || ns.Channel != ch || ns.Subject != strings.TrimSpace(id.ConversationID) {
-				return false
-			}
-			return cfg.MemoryGroupWrite
-		}
 		tmp := acc
 		tmp.WriteAllowed = true
 		if err := CheckWrite(tmp, ns, cfg); err != nil {
@@ -330,9 +317,6 @@ func canManage(acc Access, p *Proposal, cfg *config.Config) bool {
 		return true
 
 	case ProposalKindProjectLesson:
-		if id.IsGroup {
-			return false
-		}
 		if !validProjectName(p.Target.Project) {
 			return false
 		}
@@ -594,7 +578,7 @@ func submitMemoryChangeProposal(acc Access, source ProposalSource, scope Scope, 
 	}
 	if source == ProposalSourceReflection {
 		ch := strings.ToLower(strings.TrimSpace(acc.Identity.Channel))
-		if acc.Identity.IsGroup || (ch != "telegram" && ch != "wechat") {
+		if ch != "telegram" && ch != "wechat" {
 			return nil, false, errf("reflection proposals require a private IM identity")
 		}
 	}
@@ -915,8 +899,7 @@ func ListPendingProposals(acc Access, cursor string, pageSize int) (ProposalPage
 
 // corruptProposalVisible gates metadata-damage markers through the same authorization as normal
 // proposals. When the raw file still parses far enough to describe a target, use the normal
-// visibility check; a completely unparseable file has no target to authorize against, so only
-// non-group operators (the identities that can manage at least some proposals) see the marker.
+// visibility check; a completely unparseable file has no target to authorize against.
 func corruptProposalVisible(acc Access, raw []byte, cfg *config.Config) bool {
 	var partial Proposal
 	if err := json.Unmarshal(raw, &partial); err == nil {
@@ -927,7 +910,7 @@ func corruptProposalVisible(acc Access, raw []byte, cfg *config.Config) bool {
 	if ch != "cli" && ch != "telegram" && ch != "wechat" {
 		return false
 	}
-	return !acc.Identity.IsGroup
+	return true
 }
 
 // ShowProposal returns a manageable proposal including its candidate content.

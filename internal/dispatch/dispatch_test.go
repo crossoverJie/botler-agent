@@ -152,20 +152,6 @@ func TestDispatchPreparesReflectionOnlyForEligiblePrivateIMCompletion(t *testing
 		t.Fatalf("eligible private completion must produce a reflection token: %+v", res)
 	}
 
-	group := id
-	group.IsGroup = true
-	runner.SetRuntimeForTest(&fake.Runtime{Steps: []fake.Step{{Text: "fixed"}}})
-	res = Dispatch(context.Background(), "不是这样", Options{
-		ID:          "reflection:group",
-		Source:      "telegram",
-		ProjectHint: "cook",
-		SessionKey:  group.SessionKey(),
-		Identity:    group,
-	})
-	if res.Delivery != nil {
-		t.Fatal("group conversations must never produce reflection tokens")
-	}
-
 	res = Dispatch(context.Background(), "不是这样", Options{
 		ID:          "reflection:cli",
 		Source:      "cli",

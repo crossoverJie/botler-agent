@@ -107,7 +107,7 @@ func BuildInjectionBlock(acc Access, cfg *config.Config) string {
 	var sections []string
 
 	// personal: always include the no-project personal namespace (written by /memory add
-	// --scope=personal, __memory__ route and group defaults) plus each selected real project's
+	// --scope=personal and __memory__ route defaults) plus each selected real project's
 	// personal namespace. A single-project deployment used to read only the project namespace and
 	// miss no-project personal entries entirely.
 	personalTargets := []*string{new(string)}
@@ -167,9 +167,9 @@ func BuildInjectionBlock(acc Access, cfg *config.Config) string {
 		}
 	}
 
-	// global (never for groups or scheduler)
+	// global (never for scheduler)
 	ch := strings.ToLower(strings.TrimSpace(acc.Identity.Channel))
-	if ch != "scheduler" && !((ch == "telegram" || ch == "wechat") && acc.Identity.IsGroup) {
+	if ch != "scheduler" {
 		if ns, err := Resolve(acc, ScopeGlobal, nil, cfg); err == nil {
 			if d, err := readDoc(ns, cfg); err == nil {
 				if sec, _ := renderScopedEntries("global", d.Entries, scopeLimit(ScopeGlobal, cfg)); sec != "" {
@@ -211,7 +211,7 @@ func BuildRouteMemoryBlock(acc Access, cfg *config.Config) string {
 		return ""
 	}
 	ch := strings.ToLower(strings.TrimSpace(acc.Identity.Channel))
-	if ch == "scheduler" || ((ch == "telegram" || ch == "wechat") && acc.Identity.IsGroup) {
+	if ch == "scheduler" {
 		return ""
 	}
 	ns, err := Resolve(acc, ScopeGlobal, nil, cfg)

@@ -25,7 +25,7 @@ func StripInjectedBlocks(text string) string {
 
 // BuildRecallBlock runs deterministic retrieval for the current user message after the project
 // has been selected. It returns an empty string on unavailability or when the budget is too small.
-func BuildRecallBlock(ctx context.Context, acc Access, cfg *config.Config, userMessage string, budget int) string {
+func BuildRecallBlock(ctx context.Context, cfg *config.Config, userMessage, project string, budget int) string {
 	if budget <= 0 || cfg == nil || !cfg.HistorySearchEnabled || !cfg.HistoryAutoRecall {
 		return ""
 	}
@@ -37,8 +37,8 @@ func BuildRecallBlock(ctx context.Context, acc Access, cfg *config.Config, userM
 	results := make([]Result, 0, maxResults)
 	seen := map[string]bool{}
 	for _, token := range tokens {
-		page, err := Query(ctx, acc, cfg, Args{Action: ActionSearch, Query: token, Limit: maxResults})
-		if err != nil || page.Unavailable || page.IndexDegraded {
+		page, err := Query(ctx, cfg, Args{Action: ActionSearch, Query: token, Project: project, Limit: maxResults})
+		if err != nil || page.Unavailable {
 			continue
 		}
 		for _, result := range page.Results {
@@ -148,7 +148,7 @@ func FormatResult(result SearchResult) string {
 	b.WriteString("\nindex_lag_ms=")
 	b.WriteString(strconv.FormatInt(result.IndexLag, 10))
 	if result.IndexDegraded {
-		b.WriteString("\nindex_status=unavailable")
+		b.WriteString("\nindex_status=degraded")
 	}
 	return strings.TrimSpace(b.String())
 }

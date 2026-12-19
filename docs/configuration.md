@@ -108,8 +108,8 @@ Custom OpenAI-completions / Anthropic-messages compatible gateways (self-hosted 
   - **Outbound images**: only WeChat delivers outbound images (`![](...)` inside `DATA_ROOT`); other channels strip image markdown and send text only.
 - **Shared IM behaviors**:
   - **Greeting short-circuit**: bare greetings (e.g. `你好` / `hi`) skip the routing LLM call and return a zero-cost Chinese welcome listing available subprojects.
-  - **Recent conversation & reset**: each IM conversation has an isolated bounded recent-turn window (`CONVERSATION_CONTEXT_TURNS`, default `5`): Telegram private and group chats and WeChat senders never share history, and the legacy shared `conversations/im.json` is quarantined as `legacy-im.json`. Asking for a new task or context reset invokes `clear_conversation_context` to clear the active session.
-  - **Long-term memory (Phase 1)**: explicit `/memory ...` commands are intercepted before routing/LLM; explicit memory requests route to the virtual `__memory__` project or expose the staged `memory` tool in a mixed task. Writes are staged and committed only when the task succeeds; group chats are read-only by default and can never read/write tier 3.
+  - **Recent conversation & reset**: each private IM conversation has an isolated bounded recent-turn window (`CONVERSATION_CONTEXT_TURNS`, default `5`): separate Telegram chats and WeChat senders never share a window, and the legacy shared `conversations/im.json` is quarantined as `legacy-im.json`. Asking for a new task or context reset invokes `clear_conversation_context` to clear the active session. Non-private Telegram messages are ignored at the channel entry.
+  - **Long-term memory (Phase 1)**: explicit `/memory ...` commands are intercepted before routing/LLM; explicit memory requests route to the virtual `__memory__` project or expose the staged `memory` tool in a mixed task. Writes are staged and committed only when the task succeeds.
 
 ---
 
@@ -234,7 +234,6 @@ See [`.env.example`](../.env.example) for a copy-ready template.
 | `MEMORY_ROUTE_GLOBAL_MAX_CHARS` | Route-phase global summary cap (default `300`) |
 | `MEMORY_RECALL_MAX_CHARS` | Maximum automatic history-recall budget after summaries/recent turns (default `500`) |
 | `PROJECT_LESSONS_MAX_CHARS` | Per-project lessons file injection budget (default `800`) |
-| `MEMORY_GROUP_WRITE` | `=1` allows explicit personal (tier 1 group) memory writes in group chats (default read-only) |
 | `MEMORY_PRINCIPAL_ALIASES` | Cross-channel owner aliases, comma-separated `channel:principal=owner` |
 | `MEMORY_STRICT_LOG` | `=1` keeps memory-intent task logs minimal and suppresses memory-intent message bodies in channel logs |
 | `MEMORY_PROPOSAL_MAX_PENDING` | Max pending memory proposals per manageable scope (default `100`) |
@@ -258,21 +257,22 @@ See [`.env.example`](../.env.example) for a copy-ready template.
 | `HISTORY_MAX_DB_BYTES` | Stops new indexing when database plus WAL/SHM exceeds this size (default `536870912`) |
 | `HISTORY_BOUNDED_LIKE_LIMIT` | Candidate cap for single-Han and non-CJK 1-2 character fallback searches; values above `10000` are clamped |
 | `HISTORY_RECALL_MAX_RESULTS` | Maximum records in automatic recall (capped at `3`; default `3`) |
-| `TASK_LOG_RETENTION` | Opt-in source retention for automatic task-log cleanup and anonymous import (default `0`; import refuses without it) |
+| `TASK_LOG_RETENTION` | Retention for source task logs and their imported history copies (default `0`: source logs and imported copies do not expire automatically) |
 
 When `MEMORY_REFLECTION_ENABLED=1`, reflection sends a bounded JSON snapshot to the dedicated `MEMORY_REFLECTION_PROVIDER` / `MEMORY_REFLECTION_MODEL`. The snapshot can include `user_text` and `reply_text` (each truncated to at most 4000 runes), an opaque identity reference, project/signal/outcome/task metadata, attachment types, and content-free run outcomes; the serialized snapshot is capped at 8000 characters. It excludes system prompts, injected memory, full tool arguments/results, script stderr, hidden thinking, and conversation archives. The reflection provider may be different from `PI_PROVIDER`, so confirm its privacy and billing terms before enabling.
 
-The M3 history index is a rebuildable derived copy at `<BOTLER_CONFIG_DIR>/memory/history.sqlite`; conversation archives, M2 files, and task logs remain the sources. The database stores only HMAC-derived opaque scope identifiers, never raw channel conversation keys or principals. Enable `HISTORY_SEARCH_ENABLED=1` to expose the read-only `history` tool. `HISTORY_AUTO_RECALL` stays off by default and injects at most three raw records at execution time without participating in routing. The channel tool does not run a synchronous scan: new archive turns become visible after the next `HISTORY_INDEX_INTERVAL`, and each result includes `index_lag_ms`.
+The history index is a rebuildable global derived copy at `<BOTLER_CONFIG_DIR>/memory/history.sqlite`; conversation archives, M2 files, and task logs remain the sources. It has one single-user index shared by Telegram, WeChat, CLI, and scheduled tasks, with no per-sender scope. The database stores a random HMAC key only to validate opaque pagination cursors. Enable `HISTORY_SEARCH_ENABLED=1` to expose the read-only `history` tool. `HISTORY_AUTO_RECALL` stays off by default and injects at most three raw records at execution time without participating in routing. The channel tool does not run a synchronous scan: new archive turns become visible after the next `HISTORY_INDEX_INTERVAL`, and each result includes `index_lag_ms`.
 
 Local management commands:
 
 ```bash
 botler history import --dry-run <file-or-directory>
 botler history import <file-or-directory>
-botler history search --anonymous [--project NAME] <query>
+botler history search [--project NAME] <query>
 botler history status
 botler history rebuild
-botler history delete (--anonymous|--session KEY|--project NAME) --yes
+botler history delete (--session KEY|--project NAME) --yes
+botler history reanchor-source <import-root> --yes
 ```
 
-Anonymous import is refused unless `TASK_LOG_RETENTION` defines when the source logs are removed. Imported records are visible only through an explicit local CLI query with `--anonymous`; IM search, group chats, scheduler tasks, and automatic recall cannot read them.
+Task logs are imported explicitly into the same global index and are searchable from every supported channel. With `TASK_LOG_RETENTION=0`, source logs and imported copies do not expire automatically; a positive retention applies the same cutoff to both. All senders still allowed by a channel allowlist share this history. Non-private Telegram messages are rejected before dispatch. `history reanchor-source` requires explicit confirmation and validates all still-active tracked sources before accepting a changed import-root filesystem identity.

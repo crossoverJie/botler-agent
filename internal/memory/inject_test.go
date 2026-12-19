@@ -42,13 +42,6 @@ func TestBuildInjectionBlockScopesAndBudgets(t *testing.T) {
 		t.Fatalf("missing guardrail note: %s", block)
 	}
 
-	// group must never receive global
-	groupAcc := Access{Identity: identity.Identity{Channel: "telegram", ConversationID: "-1", PrincipalID: "7", IsGroup: true}}
-	groupBlock := BuildInjectionBlock(groupAcc, cfg)
-	if strings.Contains(groupBlock, "global fact") {
-		t.Fatalf("group injection leaked global memory: %s", groupBlock)
-	}
-
 	// scheduler gets only project memory (no personal/global)
 	schedBlock := BuildInjectionBlock(Access{Identity: identity.Identity{Channel: "scheduler"}, SelectedProjects: []string{"cook"}}, cfg)
 	if strings.Contains(schedBlock, "global fact") || strings.Contains(schedBlock, "personal fact") {
@@ -136,7 +129,7 @@ func TestBuildInjectionOrdersNewestFirstAndTruncates(t *testing.T) {
 	}
 }
 
-func TestBuildRouteMemoryBlockAndGroupDenied(t *testing.T) {
+func TestBuildRouteMemoryBlockAndSchedulerDenied(t *testing.T) {
 	setupMemoryConfig(t)
 	cfg := config.C()
 	cfg.MemoryPrincipalAliases = map[string]string{"telegram:7": "owner"}
@@ -151,10 +144,6 @@ func TestBuildRouteMemoryBlockAndGroupDenied(t *testing.T) {
 	}
 	if runeLen(block) > 200 {
 		t.Fatalf("route block too large: %d", runeLen(block))
-	}
-	group := Access{Identity: identity.Identity{Channel: "telegram", ConversationID: "-1", PrincipalID: "7", IsGroup: true}}
-	if got := BuildRouteMemoryBlock(group, cfg); got != "" {
-		t.Fatalf("group route block must be empty: %q", got)
 	}
 	sched := Access{Identity: identity.Identity{Channel: "scheduler"}}
 	if got := BuildRouteMemoryBlock(sched, cfg); got != "" {

@@ -446,25 +446,18 @@ func TestConcurrentApprovals(t *testing.T) {
 
 func TestProposalAuthorization(t *testing.T) {
 	setupMemoryConfig(t)
-	cfg := config.C()
-	cfg.MemoryGroupWrite = true
-
-	group := Access{Identity: identity.Identity{Channel: "telegram", ConversationID: "-100", PrincipalID: "7", IsGroup: true}, WriteAllowed: true}
-	otherGroup := Access{Identity: identity.Identity{Channel: "telegram", ConversationID: "-200", PrincipalID: "8", IsGroup: true}, WriteAllowed: true}
 	priv := Access{Identity: identity.Identity{Channel: "telegram", ConversationID: "42", PrincipalID: "9"}, WriteAllowed: true}
+	other := Access{Identity: identity.Identity{Channel: "telegram", ConversationID: "43", PrincipalID: "10"}, WriteAllowed: true}
 
-	p, err := SubmitMemoryChangeProposal(group, ProposalSourceOperatorCommand, ScopePersonal, strp(""), Operation{Action: "add", Content: "群聊记忆"}, "")
+	p, err := SubmitMemoryChangeProposal(priv, ProposalSourceOperatorCommand, ScopePersonal, strp(""), Operation{Action: "add", Content: "personal memory"}, "")
 	if err != nil {
-		t.Fatalf("group submit: %v", err)
+		t.Fatalf("proposal submit: %v", err)
 	}
-	if _, err := ShowProposal(otherGroup, p.ID); err == nil {
-		t.Fatal("another group must not see the proposal")
+	if _, err := ShowProposal(other, p.ID); err == nil {
+		t.Fatal("another principal must not see the proposal")
 	}
-	if _, err := ApproveProposal(priv, p.ID); err == nil {
-		t.Fatal("a private user must not see a group proposal")
-	}
-	if _, err := ApproveProposal(group, p.ID); err != nil {
-		t.Fatalf("own group approve: %v", err)
+	if _, err := ApproveProposal(priv, p.ID); err != nil {
+		t.Fatalf("owner approve: %v", err)
 	}
 
 	// scheduler has no management access
@@ -476,13 +469,13 @@ func TestProposalAuthorization(t *testing.T) {
 		t.Fatal("scheduler must not approve")
 	}
 
-	// project lesson proposals: group cannot, private owner can
+	// project lesson proposals require a complete private identity
 	lesson, err := SubmitProjectLessonProposal("cook", "番茄要最后放\n", "")
 	if err != nil {
 		t.Fatalf("submit lesson: %v", err)
 	}
-	if _, err := ApproveProposal(group, lesson.ID); err == nil {
-		t.Fatal("group must not approve project lesson proposals")
+	if _, err := ApproveProposal(sched, lesson.ID); err == nil {
+		t.Fatal("scheduler must not approve project lesson proposals")
 	}
 	if _, err := ApproveProposal(priv, lesson.ID); err != nil {
 		t.Fatalf("private user should approve project lesson: %v", err)
@@ -797,17 +790,6 @@ func TestProposalPaginationDedupeAndCorrupt(t *testing.T) {
 	}
 	if _, err := os.Stat(corruptPath); err != nil {
 		t.Fatal("corrupt proposal file must not be moved or deleted")
-	}
-	// groups must not see corrupt proposal IDs
-	group := Access{Identity: identity.Identity{Channel: "telegram", ConversationID: "-9", PrincipalID: "7", IsGroup: true}}
-	groupPage, err := ListPendingProposals(group, "", 100)
-	if err != nil {
-		t.Fatalf("group list: %v", err)
-	}
-	for _, it := range groupPage.Items {
-		if it.Corrupt {
-			t.Fatalf("group must not see corrupt proposal metadata: %+v", it)
-		}
 	}
 }
 

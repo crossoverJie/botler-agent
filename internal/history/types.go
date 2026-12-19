@@ -1,9 +1,8 @@
 package history
 
-import "github.com/crossoverJie/botler-agent/internal/identity"
-
 const (
-	SchemaVersion = 1
+	SchemaVersion = 2
+	StoreMode     = "global"
 
 	SourceConversationArchive = "conversation_archive"
 	SourceImportedTaskLog     = "imported_task_log"
@@ -22,14 +21,8 @@ const (
 	maxCursorPayload   = 2048
 )
 
-// Access is the already-authenticated caller scope supplied by the framework.
-type Access struct {
-	Identity         identity.Identity
-	SelectedProjects []string
-	AnonymousImport  bool
-}
-
-// Args are the model-visible history tool parameters. Scope identifiers are deliberately absent.
+// Args are the model-visible history tool parameters. Access-control scopes are deliberately
+// absent: the installation has one global history index for its single user.
 type Args struct {
 	Action   string `json:"action"`
 	Query    string `json:"query,omitempty"`
@@ -68,22 +61,20 @@ type SearchResult struct {
 
 // Record is the internal logical history row.
 type Record struct {
-	ID                string
-	SourceType        string
-	SourceRecordID    string
-	SourceRef         string
-	OriginSource      string
-	BatchID           string
-	TaskID            string
-	Phase             string
-	Status            string
-	ScopeID           string
-	Project           string
-	ContentHash       string
-	CreatedAt         int64
-	Epoch             uint64
-	Seq               uint64
-	Text              string
-	OriginalChars     int
-	ImportedAnonymous bool
+	ID             string
+	SourceType     string
+	SourceRecordID string
+	SourceRef      string
+	OriginSource   string
+	BatchID        string
+	TaskID         string
+	Phase          string
+	Status         string
+	Project        string
+	ContentHash    string
+	CreatedAt      int64
+	Epoch          uint64
+	Seq            uint64
+	Text           string
+	OriginalChars  int
 }

@@ -139,7 +139,6 @@ type Config struct {
 	MemoryRouteGlobalMaxChars int
 	MemoryRecallMaxChars      int
 	ProjectLessonsMaxChars    int
-	MemoryGroupWrite          bool
 	MemoryPrincipalAliases    map[string]string
 	MemoryStrictLog           bool
 	MemoryProposalMaxPending  int
@@ -305,7 +304,6 @@ func Load() *Config {
 		MemoryRouteGlobalMaxChars: envPositiveInt("MEMORY_ROUTE_GLOBAL_MAX_CHARS", 300),
 		MemoryRecallMaxChars:      envPositiveInt("MEMORY_RECALL_MAX_CHARS", 500),
 		ProjectLessonsMaxChars:    envPositiveInt("PROJECT_LESSONS_MAX_CHARS", 800),
-		MemoryGroupWrite:          os.Getenv("MEMORY_GROUP_WRITE") == "1",
 		MemoryPrincipalAliases:    parsePrincipalAliases(os.Getenv("MEMORY_PRINCIPAL_ALIASES")),
 		MemoryStrictLog:           os.Getenv("MEMORY_STRICT_LOG") == "1",
 		MemoryProposalMaxPending:  envPositiveInt("MEMORY_PROPOSAL_MAX_PENDING", 100),

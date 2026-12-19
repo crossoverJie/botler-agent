@@ -168,7 +168,7 @@ func eligibleInput(in RecordInput) bool {
 	if (channel != "telegram" && channel != "wechat") || source != channel {
 		return false
 	}
-	if in.Identity.IsGroup || !in.Identity.IsComplete() {
+	if !in.Identity.IsComplete() {
 		return false
 	}
 	if in.TaskID == "" || in.SessionKey == "" || in.SessionKey != in.Identity.SessionKey() {
@@ -428,7 +428,7 @@ func eligibleCompletion(entry completion) bool {
 	if channel != "telegram" && channel != "wechat" {
 		return false
 	}
-	return !entry.Identity.IsGroup && entry.Identity.IsComplete() &&
+	return entry.Identity.IsComplete() &&
 		entry.TaskID != "" && entry.SessionKey != "" &&
 		entry.SessionKey == entry.Identity.SessionKey()
 }

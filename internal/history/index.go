@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -20,6 +21,7 @@ import (
 // MaintenanceStatus is the content-free health state of the derived index.
 type MaintenanceStatus struct {
 	Available        bool   `json:"available"`
+	StoreMode        string `json:"store_mode"`
 	DBPath           string `json:"-"`
 	DBSize           int64  `json:"db_size"`
 	MaxDBBytes       int64  `json:"max_db_bytes"`
@@ -37,6 +39,9 @@ type MaintenanceStatus struct {
 // Maintain processes mandatory deletions even when new indexing is disabled. New archive and log
 // indexing runs only while the search feature is enabled.
 func Maintain(ctx context.Context, cfg *config.Config) MaintenanceStatus {
+	if cfg == nil {
+		cfg = config.C()
+	}
 	status := Status(ctx, cfg)
 	if _, err := ProcessDeletionIntents(ctx, cfg); err != nil {
 		status.LastError = err.Error()
@@ -45,6 +50,8 @@ func Maintain(ctx context.Context, cfg *config.Config) MaintenanceStatus {
 		if err := IndexArchives(ctx, cfg); err != nil {
 			status.LastError = err.Error()
 		}
+	}
+	if Exists(cfg) {
 		if err := SyncImportedSources(ctx, cfg); err != nil && status.LastError == "" {
 			status.LastError = err.Error()
 		}
@@ -58,6 +65,9 @@ func Maintain(ctx context.Context, cfg *config.Config) MaintenanceStatus {
 
 // StartMaintenance runs mandatory deletion reconciliation and optional indexing until ctx is done.
 func StartMaintenance(ctx context.Context, cfg *config.Config, warnf func(string, ...any)) {
+	if cfg == nil {
+		cfg = config.C()
+	}
 	if !Exists(cfg) && !cfg.HistorySearchEnabled {
 		return
 	}
@@ -87,16 +97,9 @@ func StartMaintenance(ctx context.Context, cfg *config.Config, warnf func(string
 // ProcessDeletionIntents removes rows, auxiliary terms and FTS entries in one transaction, then
 // confirms the durable intent. Database failure leaves the intent pending and search hides it.
 func ProcessDeletionIntents(ctx context.Context, cfg *config.Config) (int, error) {
-	stored, err := deletion.List(cfg)
+	pending, err := pendingHistoryDeletionIntents(cfg)
 	if err != nil {
 		return 0, err
-	}
-	pending := make([]deletion.StoredIntent, 0, len(stored))
-	for _, entry := range stored {
-		if !hasPendingConsumer(entry.Intent, deletion.ConsumerHistorySearch) {
-			continue
-		}
-		pending = append(pending, entry)
 	}
 	if len(pending) == 0 {
 		return 0, nil
@@ -117,6 +120,21 @@ func ProcessDeletionIntents(ctx context.Context, cfg *config.Config) (int, error
 		completed++
 	}
 	return completed, nil
+}
+
+func pendingHistoryDeletionIntents(cfg *config.Config) ([]deletion.StoredIntent, error) {
+	stored, err := deletion.List(cfg)
+	if err != nil {
+		return nil, err
+	}
+	pending := make([]deletion.StoredIntent, 0, len(stored))
+	for _, entry := range stored {
+		if !hasPendingConsumer(entry.Intent, deletion.ConsumerHistorySearch) {
+			continue
+		}
+		pending = append(pending, entry)
+	}
+	return pending, nil
 }
 
 func hasPendingConsumer(intent deletion.Intent, name string) bool {
@@ -232,6 +250,7 @@ func IndexArchives(ctx context.Context, cfg *config.Config) error {
 		refs = append(refs, ref)
 	}
 	sort.Strings(refs)
+	var firstErr error
 	for _, ref := range refs {
 		records := grouped[ref]
 		sort.Slice(records, func(i, j int) bool {
@@ -249,13 +268,21 @@ func IndexArchives(ctx context.Context, cfg *config.Config) error {
 				return err
 			}
 			_ = db.recordSourceError(ctx, SourceConversationArchive, ref, err)
-			return err
+			if firstErr == nil {
+				firstErr = err
+			}
 		}
 	}
 	for ref, sourceErr := range scan.Failed {
 		_ = db.recordSourceError(ctx, SourceConversationArchive, ref, sourceErr)
+		if firstErr == nil {
+			firstErr = sourceErr
+		}
 	}
-	return db.reconcileMissingArchiveSources(ctx, scan)
+	if err := db.reconcileMissingArchiveSources(ctx, scan); err != nil {
+		return err
+	}
+	return firstErr
 }
 
 func (d *DB) sourceCursor(ctx context.Context, sourceType, sourceRef string) (uint64, error) {
@@ -287,14 +314,12 @@ func (d *DB) indexArchiveSource(ctx context.Context, ref string, records []conve
 		if source.Seq <= cursor {
 			continue
 		}
-		scope := ConversationScope(d.key, source.SessionRef, source.Access == "group", source.Project)
 		record := Record{
 			ID:             "arc_" + source.ID,
 			SourceType:     SourceConversationArchive,
 			SourceRecordID: source.ID,
 			SourceRef:      source.SessionRef,
 			OriginSource:   SourceConversationArchive,
-			ScopeID:        scope,
 			Project:        source.Project,
 			CreatedAt:      source.Time,
 			Epoch:          source.Epoch,
@@ -443,24 +468,22 @@ func upsertRecord(ctx context.Context, tx *sql.Tx, record Record, indexedAt int6
 	record.ContentHash = hex.EncodeToString(sum[:])
 	if _, err := tx.ExecContext(ctx, `INSERT INTO history_records
 		(id, source_type, source_record_id, source_ref, origin_source, batch_id, task_id, phase, status,
-		 scope_id, project, content_hash,
-		 created_at, epoch, seq, text, original_chars, imported_anonymous, indexed_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		 project, content_hash,
+		 created_at, epoch, seq, text, original_chars, indexed_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET
 		source_type=excluded.source_type, source_record_id=excluded.source_record_id,
 		source_ref=excluded.source_ref, origin_source=excluded.origin_source,
 		batch_id=excluded.batch_id, task_id=excluded.task_id,
-		phase=excluded.phase, status=excluded.status, scope_id=excluded.scope_id,
+		phase=excluded.phase, status=excluded.status,
 		project=excluded.project, content_hash=excluded.content_hash, created_at=excluded.created_at,
 		epoch=excluded.epoch, seq=excluded.seq, text=excluded.text,
-		original_chars=excluded.original_chars, imported_anonymous=excluded.imported_anonymous,
-		indexed_at=excluded.indexed_at`,
+		original_chars=excluded.original_chars, indexed_at=excluded.indexed_at`,
 		record.ID, record.SourceType, record.SourceRecordID, record.SourceRef, record.OriginSource,
 		record.BatchID,
 		record.TaskID, record.Phase, record.Status,
-		record.ScopeID, record.Project, record.ContentHash, record.CreatedAt, int64(record.Epoch),
-		int64(record.Seq), record.Text, record.OriginalChars, boolInt(record.ImportedAnonymous),
-		indexedAt); err != nil {
+		record.Project, record.ContentHash, record.CreatedAt, int64(record.Epoch),
+		int64(record.Seq), record.Text, record.OriginalChars, indexedAt); err != nil {
 		return err
 	}
 	bigrams, unigrams := hanTerms(record.Text)
@@ -476,13 +499,6 @@ func upsertRecord(ctx context.Context, tx *sql.Tx, record Record, indexedAt int6
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO history_fts(record_id, body) VALUES(?,?)`, record.ID, record.Text)
 	return err
-}
-
-func boolInt(value bool) int {
-	if value {
-		return 1
-	}
-	return 0
 }
 
 func hanTerms(text string) (bigrams, unigrams []string) {
@@ -514,11 +530,24 @@ func hanTerms(text string) (bigrams, unigrams []string) {
 
 // Status returns bounded metadata without user-visible history text.
 func Status(ctx context.Context, cfg *config.Config) MaintenanceStatus {
+	if cfg == nil {
+		cfg = config.C()
+	}
 	status := MaintenanceStatus{
 		DBPath:     DBPath(cfg),
 		MaxDBBytes: cfg.HistoryMaxDBBytes,
+		StoreMode:  StoreMode,
+	}
+	if err := rejectLegacyHistoryState(cfg); err != nil {
+		status.LastError = err.Error()
+		return withRawSchemaVersion(status, status.DBPath)
 	}
 	if !Exists(cfg) {
+		if manifest, err := readImportManifest(cfg); err != nil {
+			status.LastError = err.Error()
+		} else if len(manifest.Sources) > 0 {
+			status.LastError = "history import manifest exists without a history database; run history rebuild explicitly"
+		}
 		return status
 	}
 	if st, err := os.Stat(status.DBPath); err == nil {
@@ -540,6 +569,7 @@ func Status(ctx context.Context, cfg *config.Config) MaintenanceStatus {
 	}
 	db, err := Open(cfg)
 	if err != nil {
+		status = withRawSchemaVersion(status, status.DBPath)
 		if status.LastError == "" {
 			status.LastError = err.Error()
 		}
@@ -575,6 +605,23 @@ func Status(ctx context.Context, cfg *config.Config) MaintenanceStatus {
 		}
 	} else if status.LastError == "" {
 		status.LastError = manifestErr.Error()
+	}
+	return status
+}
+
+func withRawSchemaVersion(status MaintenanceStatus, path string) MaintenanceStatus {
+	if st, err := os.Stat(path); err != nil || st.Size() == 0 {
+		return status
+	}
+	uri := url.URL{Scheme: "file", Path: path}
+	db, err := sql.Open("sqlite", uri.String()+"?mode=ro")
+	if err != nil {
+		return status
+	}
+	defer db.Close()
+	version, err := readSchemaVersion(db)
+	if err == nil {
+		status.SchemaVersion = version
 	}
 	return status
 }

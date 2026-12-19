@@ -33,8 +33,8 @@ type Options struct {
 	// SessionKey is the conversation session key for IM channels (empty for scheduler / CLI). New
 	// channels pass Identity and derive SessionKey via identity.SessionKey().
 	SessionKey string
-	// Identity is the sender/conversation identity (channel, conversation id, principal, group
-	// flag) used for conversation isolation and memory tier ownership.
+	// Identity is the sender/conversation identity used for conversation isolation and memory
+	// tier ownership.
 	Identity identity.Identity
 }
 

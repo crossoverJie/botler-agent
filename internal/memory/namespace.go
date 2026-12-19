@@ -78,7 +78,6 @@ func Resolve(acc Access, scope Scope, project *string, cfg *config.Config) (Name
 		cfg = config.C()
 	}
 	ch := strings.ToLower(strings.TrimSpace(id.Channel))
-	sel := acc.SelectedProjects
 
 	switch ch {
 	case "scheduler":
@@ -98,33 +97,6 @@ func Resolve(acc Access, scope Scope, project *string, cfg *config.Config) (Name
 		return resolvePrincipalScope(acc, scope, project, cfg, "cli", strings.TrimSpace(id.PrincipalID))
 
 	case "telegram", "wechat":
-		if id.IsGroup {
-			conv := strings.TrimSpace(id.ConversationID)
-			switch scope {
-			case ScopeGlobal:
-				return Namespace{}, errf("group chats cannot access global memory (tier 3)")
-			case ScopeProject:
-				if project == nil || strings.TrimSpace(*project) == "" {
-					return Namespace{}, errf("project is required for the project scope")
-				}
-				name := strings.TrimSpace(*project)
-				if err := validateProject(name, sel); err != nil {
-					return Namespace{}, err
-				}
-				return Namespace{Scope: ScopeProject, Project: name}, nil
-			default: // personal
-				p := ""
-				if project != nil {
-					p = strings.TrimSpace(*project)
-				}
-				if p != "" {
-					if err := validateProject(p, nil); err != nil {
-						return Namespace{}, err
-					}
-				}
-				return Namespace{Scope: ScopePersonal, Channel: ch, Subject: conv, Project: p}, nil
-			}
-		}
 		return resolvePrincipalScope(acc, scope, project, cfg, ch, strings.TrimSpace(id.PrincipalID))
 
 	default:
@@ -188,18 +160,6 @@ func CheckWrite(acc Access, ns Namespace, cfg *config.Config) error {
 		}
 		return nil
 	case "telegram", "wechat":
-		if id.IsGroup {
-			if ns.Scope == ScopeGlobal {
-				return errf("group chats can never write global memory")
-			}
-			if ns.Scope == ScopeProject {
-				return errf("group chats cannot write project memory")
-			}
-			if !cfg.MemoryGroupWrite {
-				return errf("group chats are read-only by default (set MEMORY_GROUP_WRITE=1 to allow explicit personal memory writes)")
-			}
-			return nil
-		}
 		return nil
 	case "cli":
 		return nil
@@ -214,9 +174,6 @@ func DefaultScope(id identity.Identity) Scope {
 	case "scheduler":
 		return ScopeProject
 	case "telegram", "wechat":
-		if id.IsGroup {
-			return ScopePersonal
-		}
 		return ScopeGlobal
 	default:
 		return ScopeGlobal

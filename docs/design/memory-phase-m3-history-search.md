@@ -1,6 +1,8 @@
 # M3：SQLite 与 FTS5 历史检索的验证和实施方案
 
-状态：门禁已通过，功能已在 `feat/memory-phase-m3-history-search` 实现，尚未合并。固定版本、构建增量、语料延迟、访问和删除验证见 [验证与实施报告](./m3-validation-report.md)。
+状态：门禁已通过，带 scope 的 M3 已通过 PR #26 合并到 `main`。固定版本、构建增量、语料延迟、访问和删除验证见 [验证与实施报告](./m3-validation-report.md)。
+
+后续单用户部署不再需要渠道/会话作用域；减法方案见 [单用户全局历史检索方案](./single-user-global-history.md)，并已替换本文描述的 scoped M3 行为。
 
 前置：追加式会话归档已经实现并稳定运行；滚动摘要和彻底遗忘都能按轮次引用原始记录。长期记忆 M2 保持独立。
 

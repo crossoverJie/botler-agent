@@ -448,7 +448,7 @@ func hasTombstone(tombs []Tombstone, fp string) bool {
 
 func isExplicitProvenance(p string) bool {
 	switch p {
-	case "", "user_explicit", "group_member":
+	case "", "user_explicit":
 		return true
 	}
 	return false
@@ -798,17 +798,12 @@ func replayStagedOps(d *doc, ns Namespace, ops []StagedOp, explicit bool) error 
 }
 
 func provenanceFor(acc Access) string {
-	ch := strings.ToLower(strings.TrimSpace(acc.Identity.Channel))
-	if (ch == "telegram" || ch == "wechat") && acc.Identity.IsGroup {
-		return "group_member"
-	}
+	_ = acc
 	return "user_explicit"
 }
 
 func trustFor(acc Access) string {
-	if provenanceFor(acc) == "group_member" {
-		return "group_member"
-	}
+	_ = acc
 	return "user"
 }
 

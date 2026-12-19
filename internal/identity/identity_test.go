@@ -10,13 +10,6 @@ func TestSessionKeyIsolation(t *testing.T) {
 	if got := dm.SessionKey(); got != "telegram:dm:42" {
 		t.Fatalf("telegram dm key = %q", got)
 	}
-	group := Identity{Channel: "telegram", ConversationID: "-100", PrincipalID: "42", IsGroup: true}
-	if got := group.SessionKey(); got != "telegram:group:-100" {
-		t.Fatalf("telegram group key = %q", got)
-	}
-	if dm.SessionKey() == group.SessionKey() {
-		t.Fatal("dm and group sessions must not share a key")
-	}
 	wx := Identity{Channel: "wechat", ConversationID: "wxid_a", PrincipalID: "wxid_a"}
 	if got := wx.SessionKey(); got != "wechat:dm:wxid_a" {
 		t.Fatalf("wechat dm key = %q", got)

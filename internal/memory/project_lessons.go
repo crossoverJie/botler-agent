@@ -524,7 +524,7 @@ func SubmitReflectionProjectLessonProposal(acc Access, project, rawRule, reason,
 	}
 	id := acc.Identity
 	ch := strings.ToLower(strings.TrimSpace(id.Channel))
-	if !id.IsComplete() || id.IsGroup || (ch != "telegram" && ch != "wechat") {
+	if !id.IsComplete() || (ch != "telegram" && ch != "wechat") {
 		return nil, false, errf("reflection project lessons require a private IM identity")
 	}
 

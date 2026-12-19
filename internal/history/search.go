@@ -18,17 +18,10 @@ type pendingExclusion struct {
 	ids    map[string]bool
 }
 
-// Query executes one read-only history action. Scope comes only from Access.
-func Query(ctx context.Context, acc Access, cfg *config.Config, args Args) (SearchResult, error) {
+// Query executes one read-only history action against the single global index.
+func Query(ctx context.Context, cfg *config.Config, args Args) (SearchResult, error) {
 	if cfg == nil {
 		cfg = config.C()
-	}
-	filter, err := accessScopeFilter(acc, cfg)
-	if err != nil {
-		return SearchResult{}, err
-	}
-	if err := validateProjectArg(acc, args.Project); err != nil {
-		return SearchResult{}, err
 	}
 	db, err := Open(cfg)
 	if err != nil {
@@ -38,36 +31,23 @@ func Query(ctx context.Context, acc Access, cfg *config.Config, args Args) (Sear
 	var result SearchResult
 	switch strings.ToLower(strings.TrimSpace(args.Action)) {
 	case ActionContext:
-		result, err = db.context(ctx, acc, filter, args)
+		result, err = db.context(ctx, args)
 	case ActionRange:
-		result, err = db.search(ctx, acc, filter, args, true)
+		result, err = db.search(ctx, args, true)
 	case "", ActionSearch:
-		result, err = db.search(ctx, acc, filter, args, false)
+		result, err = db.search(ctx, args, false)
 	default:
 		return SearchResult{}, fmt.Errorf("unknown history action %q", args.Action)
 	}
 	if err != nil {
 		return SearchResult{}, err
 	}
-	result.IndexDegraded = db.indexDegraded(ctx, acc)
-	result.IndexLag = db.indexLag(ctx, acc)
+	result.IndexDegraded = db.indexDegraded(ctx)
+	result.IndexLag = db.indexLag(ctx)
 	return result, nil
 }
 
-func validateProjectArg(acc Access, project string) error {
-	project = strings.TrimSpace(project)
-	if project == "" {
-		return nil
-	}
-	for _, selected := range acc.SelectedProjects {
-		if selected == project {
-			return nil
-		}
-	}
-	return fmt.Errorf("project %q is not among the projects allowed for this task", project)
-}
-
-func (d *DB) search(ctx context.Context, acc Access, filter scopeFilter, args Args, rangeOnly bool) (SearchResult, error) {
+func (d *DB) search(ctx context.Context, args Args, rangeOnly bool) (SearchResult, error) {
 	plan := queryPlan{hasLiteral: false}
 	var err error
 	if !rangeOnly {
@@ -94,10 +74,10 @@ func (d *DB) search(ctx context.Context, acc Access, filter scopeFilter, args Ar
 	if err != nil {
 		return SearchResult{}, fmt.Errorf("%w: cannot verify pending history deletions: %v", ErrUnavailable, err)
 	}
-	queryHash, scopeHash := cursorBinding(actionName(rangeOnly), args.Query, filter, args)
+	queryHash := cursorBinding(actionName(rangeOnly), args.Query)
 	expected := cursorPayload{
-		Action: actionName(rangeOnly), QueryHash: queryHash, ScopeHash: scopeHash,
-		Project: strings.TrimSpace(args.Project), From: args.From, To: args.To,
+		Action: actionName(rangeOnly), QueryHash: queryHash,
+		Project: strings.TrimSpace(args.Project), From: args.From, To: args.To, Limit: limit,
 	}
 	afterTime, afterID := int64(0), ""
 	if strings.TrimSpace(args.Cursor) != "" {
@@ -143,16 +123,15 @@ func (d *DB) search(ctx context.Context, acc Access, filter scopeFilter, args Ar
 	if boundedLimit <= 0 || boundedLimit > 10_000 {
 		boundedLimit = 10_000
 	}
-	const recordColumns = `r.id, r.source_type, r.source_ref, r.batch_id, r.scope_id, r.project,
-		r.created_at, r.epoch, r.seq, r.text, r.original_chars,
-		r.imported_anonymous`
+	const recordColumns = `r.id, r.source_type, r.source_ref, r.batch_id, r.project,
+		r.created_at, r.epoch, r.seq, r.text, r.original_chars`
 	afterExclusions, err := loadExclusions(d.cfg)
 	if err != nil {
 		return SearchResult{}, fmt.Errorf("%w: cannot verify pending history deletions: %v", ErrUnavailable, err)
 	}
 	out := SearchResult{Action: actionName(rangeOnly), Results: []Result{}, Bounded: bounded}
 	fetch := func(scanAfterTime int64, scanAfterID string, pageLimit int) ([]Record, error) {
-		where, params := d.baseFilters(acc, filter, args, scanAfterTime, scanAfterID)
+		where, params := d.baseFilters(args, scanAfterTime, scanAfterID)
 		where = append(where, indexWhere...)
 		params = append(params, indexParams...)
 		if bounded {
@@ -164,9 +143,8 @@ func (d *DB) search(ctx context.Context, acc Access, filter scopeFilter, args Ar
 			inner += " ORDER BY r.created_at DESC, r.id DESC LIMIT ?"
 			params = append(params, pageLimit)
 			query := `WITH candidates AS MATERIALIZED (` + inner + `)
-				SELECT r.id, r.source_type, r.source_ref, r.batch_id, r.scope_id, r.project,
-				r.created_at, r.epoch, r.seq, r.text, r.original_chars,
-				r.imported_anonymous FROM candidates r
+				SELECT r.id, r.source_type, r.source_ref, r.batch_id, r.project,
+				r.created_at, r.epoch, r.seq, r.text, r.original_chars FROM candidates r
 				ORDER BY r.created_at DESC, r.id DESC`
 			return d.scanRecords(ctx, query, params...)
 		}
@@ -272,35 +250,17 @@ func actionName(rangeOnly bool) string {
 	return ActionSearch
 }
 
-func (d *DB) baseFilters(acc Access, filter scopeFilter, args Args, afterTime int64, afterID string) ([]string, []any) {
+func (d *DB) baseFilters(args Args, afterTime int64, afterID string) ([]string, []any) {
 	var where []string
 	var params []any
 	where = append(where, `NOT EXISTS (
 		SELECT 1 FROM history_batches b
 		WHERE b.batch_id=r.batch_id AND b.source_missing=1
 	)`)
-	scopeParts := make([]string, 0, 3)
-	if len(filter.unrestricted) > 0 {
-		placeholders, values := placeholders(filter.unrestricted)
-		scopeParts = append(scopeParts, "r.scope_id IN ("+placeholders+")")
-		params = append(params, values...)
-	}
-	if filter.anonymous {
-		scopeParts = append(scopeParts, "r.imported_anonymous=1")
-	}
-	if len(scopeParts) == 0 {
-		where = append(where, "0")
-	} else {
-		where = append(where, "("+strings.Join(scopeParts, " OR ")+")")
-	}
 	project := strings.TrimSpace(args.Project)
 	if project != "" {
 		where = append(where, "r.project=?")
 		params = append(params, project)
-	} else if projects := uniqueProjects(acc.SelectedProjects); len(projects) > 0 {
-		placeholders, values := placeholders(projects)
-		where = append(where, "r.project IN ("+placeholders+")")
-		params = append(params, values...)
 	}
 	if args.From != nil {
 		where = append(where, "r.created_at>=?")
@@ -407,7 +367,7 @@ func compactStrings(values []string) []string {
 	return out
 }
 
-func (d *DB) context(ctx context.Context, acc Access, filter scopeFilter, args Args) (SearchResult, error) {
+func (d *DB) context(ctx context.Context, args Args) (SearchResult, error) {
 	if strings.TrimSpace(args.RecordID) == "" {
 		return SearchResult{}, errors.New("history context requires a record id")
 	}
@@ -415,21 +375,21 @@ func (d *DB) context(ctx context.Context, acc Access, filter scopeFilter, args A
 	if err != nil {
 		return SearchResult{}, err
 	}
-	where, params := d.baseFilters(acc, filter, Args{}, 0, "")
+	where, params := d.baseFilters(Args{}, 0, "")
 	where = append(where, "r.id=?")
 	params = append(params, strings.TrimSpace(args.RecordID))
 	where, params = appendExclusionSQL(where, params, exclusions)
-	query := `SELECT r.id, r.source_type, r.source_ref, r.batch_id, r.scope_id, r.project,
-		r.created_at, r.epoch, r.seq, r.text, r.original_chars,
-		r.imported_anonymous FROM history_records r WHERE ` + strings.Join(where, " AND ")
+	query := `SELECT r.id, r.source_type, r.source_ref, r.batch_id, r.project,
+		r.created_at, r.epoch, r.seq, r.text, r.original_chars
+		FROM history_records r WHERE ` + strings.Join(where, " AND ")
 	var target Record
 	err = d.sql.QueryRowContext(ctx, query, params...).Scan(
-		&target.ID, &target.SourceType, &target.SourceRef, &target.BatchID, &target.ScopeID,
+		&target.ID, &target.SourceType, &target.SourceRef, &target.BatchID,
 		&target.Project, &target.CreatedAt, &target.Epoch, &target.Seq, &target.Text,
-		&target.OriginalChars, &target.ImportedAnonymous,
+		&target.OriginalChars,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
-		return SearchResult{}, errors.New("history record is not available in this scope")
+		return SearchResult{}, errors.New("history record is not available")
 	}
 	if err != nil {
 		return SearchResult{}, sqliteError(err)
@@ -447,7 +407,7 @@ func (d *DB) context(ctx context.Context, acc Access, filter scopeFilter, args A
 	}
 	before = min(before, maxContextWindow)
 	after = min(after, maxContextWindow)
-	ordered, err := d.neighbors(ctx, target, before, after, filter, acc, exclusions)
+	ordered, err := d.neighbors(ctx, target, before, after, exclusions)
 	if err != nil {
 		return SearchResult{}, err
 	}
@@ -463,17 +423,17 @@ func (d *DB) context(ctx context.Context, acc Access, filter scopeFilter, args A
 	return out, nil
 }
 
-func (d *DB) neighbors(ctx context.Context, target Record, before, after int, filter scopeFilter, acc Access, exclusions []pendingExclusion) ([]Record, error) {
-	where, params := d.baseFilters(acc, filter, Args{}, 0, "")
+func (d *DB) neighbors(ctx context.Context, target Record, before, after int, exclusions []pendingExclusion) ([]Record, error) {
+	where, params := d.baseFilters(Args{}, 0, "")
 	where = append(where,
 		"r.source_type=?", "r.source_ref=?",
 		"(r.created_at<? OR (r.created_at=? AND r.id<?))",
 	)
 	params = append(params, target.SourceType, target.SourceRef, target.CreatedAt, target.CreatedAt, target.ID)
 	where, params = appendExclusionSQL(where, params, exclusions)
-	query := `SELECT r.id, r.source_type, r.source_ref, r.batch_id, r.scope_id, r.project,
-		r.created_at, r.epoch, r.seq, r.text, r.original_chars,
-		r.imported_anonymous FROM history_records r WHERE ` + strings.Join(where, " AND ") +
+	query := `SELECT r.id, r.source_type, r.source_ref, r.batch_id, r.project,
+		r.created_at, r.epoch, r.seq, r.text, r.original_chars
+		FROM history_records r WHERE ` + strings.Join(where, " AND ") +
 		` ORDER BY r.created_at DESC, r.id DESC LIMIT ?`
 	params = append(params, before)
 	beforeRows, err := d.scanRecords(ctx, query, params...)
@@ -481,16 +441,16 @@ func (d *DB) neighbors(ctx context.Context, target Record, before, after int, fi
 		return nil, err
 	}
 
-	where, params = d.baseFilters(acc, filter, Args{}, 0, "")
+	where, params = d.baseFilters(Args{}, 0, "")
 	where = append(where,
 		"r.source_type=?", "r.source_ref=?",
 		"(r.created_at>? OR (r.created_at=? AND r.id>?))",
 	)
 	params = append(params, target.SourceType, target.SourceRef, target.CreatedAt, target.CreatedAt, target.ID)
 	where, params = appendExclusionSQL(where, params, exclusions)
-	query = `SELECT r.id, r.source_type, r.source_ref, r.batch_id, r.scope_id, r.project,
-		r.created_at, r.epoch, r.seq, r.text, r.original_chars,
-		r.imported_anonymous FROM history_records r WHERE ` + strings.Join(where, " AND ") +
+	query = `SELECT r.id, r.source_type, r.source_ref, r.batch_id, r.project,
+		r.created_at, r.epoch, r.seq, r.text, r.original_chars
+		FROM history_records r WHERE ` + strings.Join(where, " AND ") +
 		` ORDER BY r.created_at ASC, r.id ASC LIMIT ?`
 	params = append(params, after)
 	afterRows, err := d.scanRecords(ctx, query, params...)
@@ -514,9 +474,9 @@ func (d *DB) scanRecords(ctx context.Context, query string, params ...any) ([]Re
 	for rows.Next() {
 		var record Record
 		if err := rows.Scan(
-			&record.ID, &record.SourceType, &record.SourceRef, &record.BatchID, &record.ScopeID,
+			&record.ID, &record.SourceType, &record.SourceRef, &record.BatchID,
 			&record.Project, &record.CreatedAt, &record.Epoch, &record.Seq, &record.Text,
-			&record.OriginalChars, &record.ImportedAnonymous,
+			&record.OriginalChars,
 		); err != nil {
 			return nil, sqliteError(err)
 		}
@@ -525,15 +485,13 @@ func (d *DB) scanRecords(ctx context.Context, query string, params ...any) ([]Re
 	return out, rows.Err()
 }
 
-func (d *DB) indexLag(ctx context.Context, acc Access) int64 {
+func (d *DB) indexLag(ctx context.Context) int64 {
 	var updated int64
-	if acc.AnonymousImport {
-		_ = d.sql.QueryRowContext(ctx, `SELECT COALESCE(MAX(created_at), 0) FROM history_batches`).Scan(&updated)
-	} else if sessionKey := acc.Identity.SessionKey(); sessionKey != "" {
-		_ = d.sql.QueryRowContext(ctx, `SELECT COALESCE(updated_at, 0) FROM history_sources
-			WHERE source_type=? AND source_ref=?`,
-			SourceConversationArchive, SessionRef(sessionKey)).Scan(&updated)
-	}
+	_ = d.sql.QueryRowContext(ctx, `SELECT MAX(ts) FROM (
+		SELECT COALESCE(MAX(updated_at), 0) AS ts FROM history_sources
+		UNION ALL
+		SELECT COALESCE(MAX(created_at), 0) AS ts FROM history_batches
+	)`).Scan(&updated)
 	if updated == 0 {
 		return 0
 	}
@@ -544,18 +502,13 @@ func (d *DB) indexLag(ctx context.Context, acc Access) int64 {
 	return lag
 }
 
-func (d *DB) indexDegraded(ctx context.Context, acc Access) bool {
-	if acc.AnonymousImport {
-		return importManifestHasErrors(d.cfg)
-	}
-	sessionKey := acc.Identity.SessionKey()
-	if sessionKey == "" {
-		return false
+func (d *DB) indexDegraded(ctx context.Context) bool {
+	if importManifestHasErrors(d.cfg) {
+		return true
 	}
 	var one int
 	if err := d.sql.QueryRowContext(ctx, `SELECT 1 FROM history_sources
-		WHERE source_type=? AND source_ref=? AND last_error<>'' LIMIT 1`,
-		SourceConversationArchive, SessionRef(sessionKey)).Scan(&one); err == nil {
+		WHERE last_error<>'' LIMIT 1`).Scan(&one); err == nil {
 		return true
 	}
 	return false
