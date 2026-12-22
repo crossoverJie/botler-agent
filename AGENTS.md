@@ -28,6 +28,12 @@ go build -o botler ./cmd/botler   # build the binary (CGO-free, static)
 ./botler wechat-login|wechat-logout   # WeChat iLink session management
 ./botler --version                # build version (works without DATA_ROOT)
 
+make build-desktop   # dev build of the desktop client (cmd/botler-desktop -> ./botler-desktop)
+make package-desktop # packaged desktop app with its icon in dist/<platform>/ (mygo.json drives
+                     # it: .app + .dmg on macOS, .desktop entry + icons on Linux;
+                     # PLATFORM=<goos>/<goarch> cross-builds another target; Windows does not
+                     # compile yet)
+
 gofmt -l .        # formatting (must be empty)
 go vet ./...      # static checks
 go test ./...     # unit + integration tests (must pass before committing)

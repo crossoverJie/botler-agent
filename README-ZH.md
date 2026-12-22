@@ -65,6 +65,12 @@ make build-desktop
 ./botler-desktop
 # 桌面端已内置后端 helper，无需额外安装 `botler`；也可仅连接本机 loopback 或已有 tsnet 节点。
 # 构建时会把当前平台所需的原生终端运行库放到可执行文件旁边，首次打开 Agent 时不再从 GitHub 下载。
+
+# 4d.（可选）把桌面端打包成带图标的可安装应用，产物在 dist/<平台>/
+#（macOS 为 .app + .dmg，Linux 为 .desktop 条目 + 图标；Windows 目前尚无法编译）
+make package-desktop
+# 默认打包当前平台；交叉构建其他平台，例如 make package-desktop PLATFORM=linux/amd64
+# 首次运行会编译打包 CLI 并下载终端运行库。
 ```
 
 ### 方式 B — Docker 部署（NAS / 容器）

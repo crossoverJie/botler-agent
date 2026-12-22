@@ -67,6 +67,12 @@ make build-desktop
 # The build also stages the native terminal runtime beside the executable so the app
 # does not download it from GitHub when Run Agent is first opened.
 # It can also connect to a local loopback backend or an existing tsnet node.
+
+# 4d. (Optional) Package the desktop client as an installable app with its icon, in dist/<platform>/
+# (.app + .dmg on macOS, .desktop entry + icons on Linux; Windows does not compile yet)
+make package-desktop
+# The host platform by default; cross-build another with e.g. make package-desktop PLATFORM=linux/amd64
+# The first run compiles the packaging CLI and downloads the terminal runtime.
 ```
 
 ### Option B — Docker (NAS / container deployment)

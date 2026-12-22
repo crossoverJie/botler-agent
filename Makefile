@@ -8,13 +8,17 @@ DESKTOP_BINARY ?= botler-desktop
 PKG     := ./cmd/botler
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo "")
-LDFLAGS := -s -w -X github.com/crossoverJie/botler-agent/internal/version.Version=$(VERSION) \
-           -X github.com/crossoverJie/botler-agent/internal/version.Commit=$(COMMIT)
+VERSION_LDFLAGS := -X github.com/crossoverJie/botler-agent/internal/version.Version=$(VERSION) \
+                   -X github.com/crossoverJie/botler-agent/internal/version.Commit=$(COMMIT)
+LDFLAGS := -s -w $(VERSION_LDFLAGS)
+# The packaging CLI of the MyGo release the desktop app is built against (see go.mod).
+MYGO_VERSION ?= $(shell go list -m -f '{{.Version}}' github.com/egoist/mygo)
+PLATFORM     ?= $(shell go env GOOS)/$(shell go env GOARCH)
 
 IMAGE ?= botler-agent
 TAG   ?= dev
 
-.PHONY: all build build-desktop test lint fmt vet clean current check-clean release tag cover cover-check cover-update cover-html image
+.PHONY: all build build-desktop package-desktop test lint fmt vet clean current check-clean release tag cover cover-check cover-update cover-html image
 
 all: build
 
@@ -24,6 +28,13 @@ build:
 build-desktop:
 	go run ./scripts/desktopnatives -out "$(dir $(DESKTOP_BINARY))"
 	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DESKTOP_BINARY) ./cmd/botler-desktop
+
+# The packaged desktop app, with the icon of mygo.json, in dist/<platform>/: a .app bundle and a
+# .dmg on macOS, an executable with a .desktop entry and icons on Linux. PLATFORM is the host by
+# default; another target can be cross-built, e.g. `make package-desktop PLATFORM=linux/amd64`.
+# (Windows has no build yet: internal/filelock does not compile for it.)
+package-desktop:
+	MYGO_LDFLAGS="$(VERSION_LDFLAGS)" go run github.com/egoist/mygo/cmd/mygo@$(MYGO_VERSION) build -version $(VERSION) -platform $(PLATFORM) .
 
 test:
 	go test ./...

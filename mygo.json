@@ -1,0 +1,9 @@
+{
+  "name": "botler-desktop",
+  "identifier": "com.crossoverjie.botler-agent",
+  "main": "./cmd/botler-desktop",
+  "icon": "cmd/botler-desktop/assets/botler-agent-icon-1024.png",
+  "windows": {
+    "icon": "cmd/botler-desktop/assets/botler-agent.ico"
+  }
+}

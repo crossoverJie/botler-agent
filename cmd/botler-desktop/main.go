@@ -29,6 +29,11 @@ func main() {
 	}
 	app := newDesktopApp(profile)
 	mygo.App.WhenReady(func() {
+		// Before the first window: Windows and Linux windows take the app
+		// icon when they are created.
+		if err := applyAppIcon(); err != nil {
+			log.Printf("[desktop] set app icon failed: %v", err)
+		}
 		app.win = mygo.NewWindow(mygo.WindowOptions{
 			Title:         "Botler",
 			Width:         profile.WindowWidth,
