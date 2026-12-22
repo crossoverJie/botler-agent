@@ -36,6 +36,8 @@ type Options struct {
 	// Identity is the sender/conversation identity used for conversation isolation and memory
 	// tier ownership.
 	Identity identity.Identity
+	// OnDelta receives visible assistant text while the execution phase streams. It is optional.
+	OnDelta func(delta string)
 }
 
 // Result is the outcome returned to the channel.

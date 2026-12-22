@@ -32,6 +32,9 @@ type Turn struct {
 	Projects      []string `json:"projects"`
 	User          string   `json:"user"`
 	Assistant     string   `json:"assistant"`
+	TaskID        string   `json:"task_id,omitempty"`
+	Source        string   `json:"source,omitempty"`
+	Status        string   `json:"status,omitempty"`
 	ID            string   `json:"id,omitempty"`
 	Seq           uint64   `json:"seq,omitempty"`
 	Epoch         uint64   `json:"epoch,omitempty"`
@@ -93,6 +96,7 @@ func normalizeTurn(t Turn) (Turn, bool) {
 	}
 	return Turn{
 		TS: t.TS, Project: t.Project, Projects: projects, User: user, Assistant: assistant,
+		TaskID: t.TaskID, Source: t.Source, Status: t.Status,
 		ID: t.ID, Seq: t.Seq, Epoch: t.Epoch,
 		UserOriginal: userOriginal, ReplyOriginal: assistantOriginal,
 	}, true

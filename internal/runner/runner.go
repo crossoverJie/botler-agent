@@ -37,6 +37,8 @@ type LogContext struct {
 	InboundImages []agentrt.InboundImage
 	SessionKey    string
 	Identity      identity.Identity
+	// OnDelta receives visible assistant text from the execution phase. Self-heal calls omit it.
+	OnDelta func(delta string)
 }
 
 const maxHistoryRecallChars = 500
@@ -560,7 +562,13 @@ func RunTask(ctx context.Context, userMessage string, lc *LogContext) (result *R
 		defer monitor.MarkAgentEnd()
 		defer tools.SetTaskContext(nil)
 		loop := &agentrt.Loop{Runtime: rt, MaxToolTurns: config.C().MaxToolTurns}
-		run, err = loop.Run(ctx, agentrt.RunInput{SystemPrompt: systemPrompt, UserText: execText, Images: inbound, Tools: execTools})
+		run, err = loop.Run(ctx, agentrt.RunInput{
+			SystemPrompt: systemPrompt,
+			UserText:     execText,
+			Images:       inbound,
+			Tools:        execTools,
+			OnTextDelta:  lctx.OnDelta,
+		})
 	}()
 	if err != nil {
 		return nil, err

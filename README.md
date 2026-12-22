@@ -59,6 +59,14 @@ botler "had a steamed bun for breakfast"
 # 4b. Persistent service mode (starts configured channels / scheduler / WebUI)
 botler
 # Or manage background daemon in-repo: go run ./scripts/botlerctl restart
+
+# 4c. Optional native desktop client (MyGo)
+make build-desktop
+./botler-desktop
+# The desktop binary includes its own backend helper; no separate `botler` binary is needed.
+# The build also stages the native terminal runtime beside the executable so the app
+# does not download it from GitHub when Run Agent is first opened.
+# It can also connect to a local loopback backend or an existing tsnet node.
 ```
 
 ### Option B — Docker (NAS / container deployment)
@@ -74,7 +82,7 @@ docker run --rm -v "$PWD/config:/config" crossoverjie/botler-agent:latest init
 # 3. Start container (WebUI :8900, scheduler, and monitor :8899 are enabled by default)
 docker run -d --name botler --restart unless-stopped \
   -e TZ=Asia/Shanghai \
-  -p 8900:8900 \
+  -p 8900:8900 -p 127.0.0.1:8901:8901 \
   -v "$PWD/config:/config" \
   -v "$PWD/data:/data" \
   crossoverjie/botler-agent:latest
@@ -124,6 +132,7 @@ Scheduler ──► dispatch(schedule.message) ──► deliver() push (primary
 - **Channels** ([details](docs/configuration.md#channels-telegram--feishu--wechat)): **Telegram** (long polling + proxy support), **Feishu** (encrypted webhook), and **WeChat iLink** (QR login, inbound vision photos with caption batching, outbound image replies, 24h session renewal reminders). Includes zero-cost greeting short-circuit and shared recent-turn context.
 - **Models & Fallback** ([details](docs/configuration.md#custom-model-providers-providersjson)): built-in `anthropic` plus custom `openai-completions` and `anthropic-messages` gateways in `providers.json`, with stream-aware retries and automatic multi-provider priority fallback.
 - **Scheduler** ([details](docs/configuration.md#scheduler-schedulesjson)): in-process `cron` / `interval` / `at` / `once` triggers in `schedules.json`, supporting silent hours, retries, multi-channel fallback push, and China legal-workday gating (`holidayMode: "workday"`).
+- **Native Desktop** ([design](docs/design/desktop-app.md)): MyGo desktop client with one unified Telegram/WeChat/desktop timeline, streamed replies and cancellation, 200-message offline cache, native Schedules/Search/Data/Activity pages, embedded tsnet access, `botler-home` WebView, and a local coding-agent PTY tab.
 - **WebUI & Monitor** ([details](docs/configuration.md#webui--monitor)): local task-log & token-stats WebUI (`127.0.0.1:8900`) and Prometheus/JSON health endpoints (`127.0.0.1:8899` `/healthz`, `/metrics`).
 
 <p align="center">

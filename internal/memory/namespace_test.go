@@ -71,6 +71,30 @@ func TestResolveTierOwnership(t *testing.T) {
 	}
 }
 
+func TestDesktopUsesStandardMemoryTiers(t *testing.T) {
+	setupMemoryConfig(t)
+	cfg := config.C()
+	desktop := identity.Identity{Channel: "desktop", ConversationID: "main", PrincipalID: "owner"}
+	acc := Access{Identity: desktop, WriteAllowed: true}
+	personal, err := Resolve(acc, ScopePersonal, nil, cfg)
+	if err != nil || personal.Key() != "personal|desktop|owner|" {
+		t.Fatalf("desktop personal = %+v, err = %v", personal, err)
+	}
+	global, err := Resolve(acc, ScopeGlobal, nil, cfg)
+	if err != nil || global.Key() != "global|desktop:owner" {
+		t.Fatalf("desktop global = %+v, err = %v", global, err)
+	}
+	if !Readable(acc, personal, cfg) || !Readable(acc, global, cfg) {
+		t.Fatal("desktop identity must read its own personal and global memory")
+	}
+	if err := CheckWrite(acc, global, cfg); err != nil {
+		t.Fatalf("desktop memory write denied: %v", err)
+	}
+	if DefaultScope(desktop) != ScopeGlobal {
+		t.Fatal("desktop explicit remember must default to global")
+	}
+}
+
 func TestResolveSchedulerRules(t *testing.T) {
 	setupMemoryConfig(t)
 	cfg := config.C()

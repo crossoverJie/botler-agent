@@ -289,7 +289,7 @@ func canManage(acc Access, p *Proposal, cfg *config.Config) bool {
 	if ch == "scheduler" {
 		return false
 	}
-	if ch != "telegram" && ch != "wechat" && ch != "cli" {
+	if ch != "telegram" && ch != "wechat" && ch != "desktop" && ch != "cli" {
 		return false
 	}
 	if p == nil {
@@ -907,7 +907,7 @@ func corruptProposalVisible(acc Access, raw []byte, cfg *config.Config) bool {
 		return canManage(acc, &partial, cfg)
 	}
 	ch := strings.ToLower(strings.TrimSpace(acc.Identity.Channel))
-	if ch != "cli" && ch != "telegram" && ch != "wechat" {
+	if ch != "cli" && ch != "telegram" && ch != "wechat" && ch != "desktop" {
 		return false
 	}
 	return true

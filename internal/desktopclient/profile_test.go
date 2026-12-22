@@ -1,0 +1,147 @@
+package desktopclient
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestValidateRemoteEndpoint(t *testing.T) {
+	for _, valid := range []string{"botler-me", "botler-me:8901", "botler://botler-me:9001"} {
+		if err := ValidateRemoteEndpoint(valid); err != nil {
+			t.Errorf("ValidateRemoteEndpoint(%q) = %v", valid, err)
+		}
+	}
+	for _, invalid := range []string{"", "http://botler-me:8901", "127.0.0.1:8901", "localhost:8901", "botler-me/path", "botler-me:bad"} {
+		if err := ValidateRemoteEndpoint(invalid); err == nil {
+			t.Errorf("ValidateRemoteEndpoint(%q) accepted invalid endpoint", invalid)
+		}
+	}
+}
+
+func TestProfileRoundTrip(t *testing.T) {
+	t.Setenv("BOTLER_DESKTOP_CONFIG_DIR", t.TempDir())
+	if missing, err := LoadProfile(); err != nil || missing.BackendRole == "" {
+		t.Fatalf("missing profile defaults = %+v, err = %v", missing, err)
+	}
+	if err := os.WriteFile(ProfilePath(), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if defaulted, err := LoadProfile(); err != nil || defaulted.WindowWidth != 1180 ||
+		defaulted.WindowHeight != 780 || defaulted.BackendRole == "" {
+		t.Fatalf("empty profile must receive defaults: %+v, err=%v", defaulted, err)
+	}
+	profile := DefaultProfile()
+	profile.BackendRole = BackendRoleApp
+	profile.ExposeViaTailscale = true
+	profile.TailscaleNode = "botler-home"
+	profile.TailscaleOwner = "owner@example.com"
+	profile.DataRoot = "/tmp/data"
+	profile.CodingAgent = "claude"
+	profile.WindowWidth = 1300
+	if err := SaveProfile(profile); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadProfile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.BackendRole != BackendRoleApp || !got.ExposeViaTailscale ||
+		got.TailscaleNode != "botler-home" || got.TailscaleOwner != "owner@example.com" ||
+		got.DataRoot != "/tmp/data" || got.CodingAgent != "claude" || got.WindowWidth != 1300 {
+		t.Fatalf("profile round trip mismatch: %+v", got)
+	}
+	t.Setenv("BOTLER_CONFIG_DIR", got.ConfigDir)
+	env := got.HelperEnv()
+	found := map[string]bool{}
+	for _, item := range env {
+		if item == "DESKTOP_TSNET_ENABLED=1" || item == "DESKTOP_TSNET_HOSTNAME=botler-home" ||
+			item == "DESKTOP_TSNET_OWNER=owner@example.com" {
+			found[item] = true
+		}
+	}
+	if len(found) != 3 {
+		t.Fatalf("helper env missing tsnet values: %v", env)
+	}
+}
+
+func TestProfileErrorPaths(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("BOTLER_DESKTOP_CONFIG_DIR", dir)
+	if err := os.WriteFile(ProfilePath(), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadProfile(); err == nil {
+		t.Fatal("malformed profile must fail")
+	}
+	blocker := filepath.Join(dir, "blocker")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BOTLER_DESKTOP_CONFIG_DIR", blocker)
+	if err := SaveProfile(DefaultProfile()); err == nil {
+		t.Fatal("saving under a file path must fail")
+	}
+}
+
+func TestProfileReadsDataRootFromBackendDotEnv(t *testing.T) {
+	backendDir := t.TempDir()
+	t.Setenv("BOTLER_DESKTOP_CONFIG_DIR", t.TempDir())
+	t.Setenv("BOTLER_CONFIG_DIR", backendDir)
+	t.Setenv("DATA_ROOT", "")
+	if err := os.WriteFile(filepath.Join(backendDir, ".env"), []byte("DATA_ROOT=/tmp/from-backend-env\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	profile, err := LoadProfile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if profile.DataRoot != "/tmp/from-backend-env" {
+		t.Fatalf("data root = %q, want value from backend .env", profile.DataRoot)
+	}
+	if profile.RuntimeFile != filepath.Join(backendDir, "desktop-runtime.json") {
+		t.Fatalf("runtime file = %q", profile.RuntimeFile)
+	}
+}
+
+func TestHelperEnvDoesNotPassEmptyDataRoot(t *testing.T) {
+	t.Setenv("DATA_ROOT", "/must-not-leak")
+	profile := DefaultProfile()
+	profile.ConfigDir = t.TempDir()
+	profile.DataRoot = ""
+	for _, item := range profile.HelperEnv() {
+		if strings.HasPrefix(item, "DATA_ROOT=") {
+			t.Fatalf("empty profile data root leaked into helper env: %q", item)
+		}
+	}
+}
+
+func TestUtilityPathsAndAPIError(t *testing.T) {
+	t.Setenv("BOTLER_DESKTOP_CONFIG_DIR", t.TempDir())
+	if ClientNodeStateDir() == "" || RuntimePlatform() == "" {
+		t.Fatal("desktop utility paths must not be empty")
+	}
+	if got := (&APIError{Status: 500}).Error(); got == "" {
+		t.Fatal("APIError without message must still format status")
+	}
+	if got := (&APIError{Status: 400, Message: "bad"}).Error(); got != "bad" {
+		t.Fatalf("APIError message = %q", got)
+	}
+	for _, value := range []string{"127.0.0.1", "127.0.0.256", "not-an-ip"} {
+		_ = isIP(value)
+	}
+	var nilConnector *RemoteConnector
+	if nilConnector.Client() != nil {
+		t.Fatal("nil connector must return nil client")
+	}
+	nilConnector.Close()
+	if _, err := ConnectRemote(t.Context(), Profile{RemoteEndpoint: "http://bad"}, nil); err == nil {
+		t.Fatal("invalid remote endpoint must fail before tsnet startup")
+	}
+	var apiErr *APIError
+	if !errors.As(&APIError{Status: 500}, &apiErr) {
+		t.Fatal("APIError must satisfy errors.As")
+	}
+}

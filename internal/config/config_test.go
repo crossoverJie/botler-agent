@@ -64,6 +64,32 @@ func TestNumericParsingMatchesV1(t *testing.T) {
 	}
 }
 
+func TestDesktopTransportConfig(t *testing.T) {
+	withEnv(t, map[string]string{
+		"DESKTOP_API_ENABLED":        "1",
+		"DESKTOP_API_HOST":           "0.0.0.0",
+		"DESKTOP_API_PORT":           "8901",
+		"DESKTOP_API_ADVERTISE_PORT": "18890",
+		"DESKTOP_API_RUNTIME_FILE":   "/tmp/runtime.json",
+		"DESKTOP_TSNET_ENABLED":      "1",
+		"DESKTOP_TSNET_HOSTNAME":     "botler-home",
+		"DESKTOP_TSNET_OWNER":        "owner@example.com",
+		"DESKTOP_TSNET_PORT":         "9001",
+		"DESKTOP_TSNET_STATE_DIR":    "/tmp/tsnet",
+		"BOTLER_HOME_DIR":            "/tmp/home",
+	})
+	c := Load()
+	if !c.DesktopAPIEnabled || c.DesktopAPIHost != "0.0.0.0" || c.DesktopAPIPort != 8901 ||
+		c.DesktopAPIAdvertisePort != 18890 || c.DesktopRuntimeFile != "/tmp/runtime.json" {
+		t.Fatalf("unexpected desktop API config: %+v", c)
+	}
+	if !c.DesktopTSNetEnabled || c.DesktopTSNetHostname != "botler-home" ||
+		c.DesktopTSNetOwner != "owner@example.com" || c.DesktopTSNetPort != 9001 ||
+		c.DesktopTSNetStateDir != "/tmp/tsnet" || c.BotlerHomeDir != "/tmp/home" {
+		t.Fatalf("unexpected tsnet config: %+v", c)
+	}
+}
+
 func TestProviderAPIParsing(t *testing.T) {
 	cases := map[string]string{
 		"":                   APIOpenAICompletions,

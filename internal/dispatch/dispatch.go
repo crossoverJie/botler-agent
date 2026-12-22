@@ -42,7 +42,22 @@ var (
 
 func init() { chain <- struct{}{} }
 
-func acquire() { <-chain }
+func acquire(ctx context.Context) bool {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	select {
+	case <-chain:
+		if ctx.Err() != nil {
+			release()
+			return false
+		}
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
 func release() { chain <- struct{}{} }
 
 func getConversationSummarizer() (conversation.Summarizer, error) {
@@ -132,6 +147,9 @@ func appendVisibleTurn(sessionKey, message string, result *runner.Result, status
 		Projects:  result.Log.Projects,
 		User:      message,
 		Assistant: assistant,
+		TaskID:    result.Log.TaskID,
+		Source:    result.Log.Source,
+		Status:    string(status),
 	}, config.C().ConversationContextTurns, result.ConversationEpoch)
 	if err != nil {
 		if !errors.Is(err, conversation.ErrEpochChanged) {
@@ -182,7 +200,15 @@ func Dispatch(ctx context.Context, message string, opts Options) (dispatchResult
 
 	monitor.MarkEnqueued()
 	monitor.MarkDispatched()
-	acquire()
+	if !acquire(ctx) {
+		log := minimalLog(taskID, source, dispatchStartedAt, logs.StatusCancelled, message, "Cancelled")
+		maybeStrictRedact(&log, message, len(opts.InboundImages) > 0)
+		logs.AppendTaskLog(log)
+		monitor.MarkStarted()
+		monitor.MarkFinished()
+		monitor.RecordStatus(string(logs.StatusCancelled))
+		return Result{Text: "", Images: []string{}, Status: logs.StatusCancelled}
+	}
 
 	monitor.MarkStarted()
 	var result *runner.Result
@@ -280,8 +306,16 @@ func Dispatch(ctx context.Context, message string, opts Options) (dispatchResult
 		InboundImages: opts.InboundImages,
 		SessionKey:    sessionKey,
 		Identity:      opts.Identity,
+		OnDelta:       opts.OnDelta,
 	})
 	if err != nil {
+		if ctx.Err() != nil {
+			log := minimalLog(taskID, source, dispatchStartedAt, logs.StatusCancelled, message, "Cancelled")
+			maybeStrictRedact(&log, message, len(opts.InboundImages) > 0)
+			logs.AppendTaskLog(log)
+			finalStatus = logs.StatusCancelled
+			return out("", []string{}, logs.StatusCancelled)
+		}
 		fmt.Fprintf(os.Stderr, "[dispatch] Task error: %v\n", err)
 		errText := "⚠️ Task execution error: " + err.Error()
 		errText = finalizeMemory(taskID, false, errText)
@@ -332,6 +366,14 @@ func Dispatch(ctx context.Context, message string, opts Options) (dispatchResult
 		})
 		healResult = heal
 		if healErr != nil {
+			if ctx.Err() != nil {
+				log.Status = logs.StatusCancelled
+				log.ReplyText = "Cancelled"
+				maybeStrictRedact(log, message, len(opts.InboundImages) > 0)
+				logs.AppendTaskLog(*log)
+				finalStatus = logs.StatusCancelled
+				return out("", []string{}, logs.StatusCancelled)
+			}
 			// v1 runs the retry inside the same try/catch, so a thrown retry surfaces as a task
 			// error rather than a validation failure.
 			fmt.Fprintf(os.Stderr, "[dispatch] self-heal error: %v\n", healErr)
@@ -454,9 +496,6 @@ func DispatchScriptedTask(ctx context.Context, opts ScriptTaskOptions) (dispatch
 	}
 	monitor.MarkEnqueued()
 	monitor.MarkDispatched()
-	acquire()
-	monitor.MarkStarted()
-
 	finalStatus := logs.StatusSuccess
 	text := ""
 	var project *string
@@ -464,6 +503,24 @@ func DispatchScriptedTask(ctx context.Context, opts ScriptTaskOptions) (dispatch
 	out := func(t string, status logs.TaskStatus) Result {
 		return Result{Text: t, Images: []string{}, Status: status}
 	}
+	if !acquire(ctx) {
+		text = "Cancelled"
+		finalStatus = logs.StatusCancelled
+		monitor.MarkStarted()
+		monitor.MarkFinished()
+		monitor.RecordStatus(string(finalStatus))
+		logs.AppendTaskLog(scriptTaskLog(scriptLogInput{
+			taskID:    opts.ID,
+			source:    source,
+			startedAt: startedAt,
+			status:    finalStatus,
+			script:    opts.Script,
+			replyText: text,
+		}))
+		dispatchResult = out(text, logs.StatusCancelled)
+		return dispatchResult
+	}
+	monitor.MarkStarted()
 	defer func() {
 		logs.AppendTaskLog(scriptTaskLog(scriptLogInput{
 			taskID:    opts.ID,

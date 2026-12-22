@@ -1,0 +1,396 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/crossoverJie/botler-agent/internal/desktopapi"
+	"github.com/crossoverJie/botler-agent/internal/desktopclient"
+	"github.com/crossoverJie/botler-agent/internal/desktophelper"
+	s "github.com/egoist/mygo/style"
+)
+
+func (a *desktopApp) helperBinary() (string, error) {
+	if configured := strings.TrimSpace(a.profile.HelperBinary); configured != "" {
+		if found, err := exec.LookPath(configured); err == nil {
+			return found, nil
+		}
+		if _, err := os.Stat(configured); err == nil {
+			return configured, nil
+		}
+		return "", errors.New("helper binary not found: " + configured)
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Clean(executable), nil
+}
+
+func (a *desktopApp) startBackend() {
+	a.settingsStatus.Set("Starting local backend…")
+	binary, err := a.helperBinary()
+	if err != nil {
+		message := "Start failed: " + err.Error()
+		a.settingsStatus.Set(message)
+		a.disconnect(message)
+		return
+	}
+	a.setConnectionState("Connecting", "Starting App backend")
+	profile := a.profile
+	go func() {
+		status, err := desktophelper.Start(a.rootCtx, desktophelper.StartOptions{
+			Binary:      binary,
+			Env:         profile.HelperEnv(),
+			LogPath:     filepath.Join(profile.ConfigDir, "desktop-helper.log"),
+			RuntimeFile: profile.RuntimeFile,
+			Wait:        20 * time.Second,
+		})
+		a.win.Update(func() {
+			if err != nil {
+				message := "Start failed: " + err.Error()
+				a.settingsStatus.Set(message)
+				a.disconnect(message)
+				return
+			}
+			a.settingsStatus.Set("Backend running")
+			if status.Info != nil && status.Info.TSNetAuthURL != "" {
+				a.tailscaleURL.Set(status.Info.TSNetAuthURL)
+			}
+			a.connect()
+		})
+		if profile.ExposeViaTailscale {
+			a.watchHelperRuntime(profile)
+		}
+	}()
+}
+
+func (a *desktopApp) restartBackend() {
+	if a.profile.BackendRole != desktopclient.BackendRoleApp {
+		return
+	}
+	a.settingsStatus.Set("Restarting local backend…")
+	profile := a.profile
+	go func() {
+		ctx, cancel := context.WithTimeout(a.rootCtx, 15*time.Second)
+		_, err := desktophelper.StopAt(ctx, profile.RuntimeFile)
+		cancel()
+		a.win.Update(func() {
+			if err != nil {
+				message := "Restart failed: " + err.Error()
+				a.settingsStatus.Set(message)
+				a.disconnect(message)
+				return
+			}
+			a.startBackend()
+		})
+	}()
+}
+
+func (a *desktopApp) stopBackend() {
+	a.settingsStatus.Set("Stopping local backend…")
+	profile := a.profile
+	go func() {
+		_, err := desktophelper.StopAt(a.rootCtx, profile.RuntimeFile)
+		a.win.Update(func() {
+			if err != nil {
+				a.settingsStatus.Set("Stop failed: " + err.Error())
+				return
+			}
+			a.settingsStatus.Set("Backend stopped")
+			a.disconnect("Stopped")
+		})
+	}()
+}
+
+func (a *desktopApp) watchHelperRuntime(profile desktopclient.Profile) {
+	deadline := time.Now().Add(2 * time.Minute)
+	lastURL, lastErr := "", ""
+	for time.Now().Before(deadline) {
+		select {
+		case <-a.rootCtx.Done():
+			return
+		case <-time.After(time.Second):
+		}
+		info, err := desktopapi.ReadRuntimeInfo(profile.RuntimeFile)
+		if err != nil {
+			continue
+		}
+		if info.TSNetAuthURL != lastURL || info.TSNetLastError != lastErr {
+			lastURL, lastErr = info.TSNetAuthURL, info.TSNetLastError
+			a.win.Update(func() {
+				a.tailscaleURL.Set(lastURL)
+				if lastErr != "" {
+					a.settingsStatus.Set("Tailscale: " + lastErr)
+				} else if lastURL != "" {
+					a.settingsStatus.Set("Tailscale login required")
+				} else {
+					a.settingsStatus.Set("Tailscale connected")
+				}
+			})
+		}
+		if info.TSNetIP != "" && info.TSNetLastError == "" {
+			a.win.Update(func() {
+				a.tailscaleURL.Set("")
+				a.settingsStatus.Set("Tailscale connected · " + info.TSNetIP)
+			})
+			return
+		}
+	}
+}
+
+func (a *desktopApp) connect() {
+	if a.connectStop != nil {
+		a.connectStop()
+	}
+	if a.watchStop != nil {
+		a.watchStop()
+		a.watchStop = nil
+	}
+	a.connectSeq++
+	seq := a.connectSeq
+	ctx, cancel := context.WithCancel(a.rootCtx)
+	a.connectStop = cancel
+	a.connecting = true
+	a.conn.Set("Connecting")
+	a.connDetail.Set("Contacting backend")
+	a.settingsStatus.Set("Connecting…")
+	profile := a.profile
+
+	go func() {
+		defer cancel()
+		var (
+			client *desktopclient.Client
+			remote *desktopclient.RemoteConnector
+			err    error
+		)
+		remoteMode := profile.BackendRole == desktopclient.BackendRoleConnect &&
+			(profile.ConnectViaTailscale || profile.BackendLocation == desktopclient.BackendLocationRemote)
+		if remoteMode {
+			remote, err = desktopclient.ConnectRemote(ctx, profile, func(loginURL string) {
+				a.win.Update(func() {
+					if seq != a.connectSeq {
+						return
+					}
+					a.tailscaleURL.Set(loginURL)
+					a.connDetail.Set("Waiting for Tailscale login")
+					a.settingsStatus.Set("Open the Tailscale login link")
+				})
+			})
+			if err == nil {
+				client = remote.Client()
+			}
+		} else {
+			var info desktopapi.RuntimeInfo
+			info, err = desktopapi.ReadRuntimeInfo(profile.RuntimeFile)
+			if err == nil {
+				client = desktopclient.NewClient(info.URL, info.Token, nil)
+			}
+		}
+		var health desktopclient.Health
+		if err == nil {
+			health, err = client.Health(ctx)
+		}
+		a.win.Update(func() {
+			if seq != a.connectSeq {
+				if remote != nil {
+					remote.Close()
+				}
+				return
+			}
+			a.connecting = false
+			if err != nil {
+				if remote != nil {
+					remote.Close()
+				}
+				a.settingsStatus.Set("Connection failed: " + err.Error())
+				a.markOffline(err)
+				return
+			}
+			oldRemote := a.remote
+			a.remote = remote
+			if oldRemote != nil && oldRemote != remote {
+				oldRemote.Close()
+			}
+			a.client = client
+			label := "External backend"
+			if profile.BackendRole == desktopclient.BackendRoleApp {
+				label = "App backend"
+			}
+			a.conn.Set(label)
+			a.connDetail.Set(fmt.Sprintf("%s · %s/%s", health.Version, health.Provider, health.Model))
+			a.health.Set(health)
+			a.archiveEnabled.Set(health.ArchiveEnabled)
+			a.historyEnabled.Set(health.HistorySearchEnabled)
+			a.tailscaleURL.Set("")
+			a.settingsStatus.Set("Connected")
+			a.chatError.Set("")
+			a.watchConnection(client, seq)
+			a.afterConnected()
+		})
+	}()
+}
+
+func (a *desktopApp) watchConnection(client *desktopclient.Client, seq int) {
+	ctx, cancel := context.WithCancel(a.rootCtx)
+	a.watchStop = cancel
+	go func() {
+		defer cancel()
+		ticker := time.NewTicker(15 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+			if _, err := client.Health(ctx); err != nil {
+				if ctx.Err() != nil {
+					return
+				}
+				a.win.Update(func() {
+					if seq == a.connectSeq && a.client == client {
+						a.markOffline(err)
+					}
+				})
+				return
+			}
+		}
+	}()
+}
+
+func (a *desktopApp) afterConnected() {
+	a.refreshTimeline()
+	a.loadSchedulesAsync()
+	a.loadActivityAsync()
+	a.loadSettingsAsync()
+	a.loadSystemPromptAsync()
+	a.loadBackupsAsync()
+	a.loadWechatAsync()
+	if a.activeTaskID.Peek() != "" && !a.streaming.Peek() {
+		a.resumeActiveTask()
+	}
+	if strings.TrimSpace(a.searchQuery.Peek()) != "" {
+		a.runSearch()
+	}
+}
+
+func (a *desktopApp) disconnect(detail string) {
+	if a.watchStop != nil {
+		a.watchStop()
+		a.watchStop = nil
+	}
+	a.client = nil
+	a.conn.Set("Offline")
+	a.connDetail.Set(detail)
+	if a.activeTaskID.Peek() == "" {
+		a.loadCachedTimeline()
+	}
+}
+
+func (a *desktopApp) markOffline(err error) {
+	detail := "Backend unavailable"
+	if err != nil {
+		detail = err.Error()
+	}
+	a.disconnect(detail)
+}
+
+func (a *desktopApp) refreshTimeline() {
+	client := a.client
+	if client == nil {
+		a.loadCachedTimeline()
+		return
+	}
+	go func() {
+		page, err := client.Timeline(a.rootCtx, "", 100)
+		if err != nil {
+			a.win.Update(func() {
+				a.markOffline(err)
+			})
+			return
+		}
+		a.cache.Merge(page.Items)
+		a.win.Update(func() {
+			a.replaceTimeline(page)
+		})
+	}()
+}
+
+func (a *desktopApp) cacheLatestTimeline() {
+	client := a.client
+	if client == nil {
+		return
+	}
+	go func() {
+		page, err := client.Timeline(a.rootCtx, "", 100)
+		if err == nil {
+			a.cache.Merge(page.Items)
+		}
+	}()
+}
+
+func (a *desktopApp) loadOlderTimeline() {
+	client := a.client
+	cursor := a.timelineCursor.Peek()
+	if client == nil || cursor == "" {
+		return
+	}
+	go func() {
+		page, err := client.Timeline(a.rootCtx, cursor, 100)
+		if err != nil {
+			a.win.Update(func() { a.chatError.Set("Could not load older messages: " + err.Error()) })
+			return
+		}
+		a.cache.Merge(page.Items)
+		a.win.Update(func() {
+			a.applyOlderTimeline(page)
+		})
+	}()
+}
+
+// applyOlderTimeline prepends a page of older messages while keeping the
+// message that was at the top of the viewport in place.
+func (a *desktopApp) applyOlderTimeline(page desktopclient.TimelineResponse) {
+	anchorID := ""
+	if a.chatList != nil && a.chatList.Valid() {
+		first, last := a.chatList.Visible()
+		messages := a.messages.Peek()
+		if first >= 0 && first < last && first < len(messages) {
+			anchorID = messages[first].id
+		}
+	}
+	seen := map[string]bool{}
+	merged := make([]*chatMessage, 0, len(page.Items)+len(a.messages.Peek()))
+	for _, item := range page.Items {
+		if !seen[item.ID] {
+			seen[item.ID] = true
+			merged = append(merged, newChatMessage(item))
+		}
+	}
+	for _, message := range a.messages.Peek() {
+		if !seen[message.id] {
+			seen[message.id] = true
+			merged = append(merged, message)
+		}
+	}
+	sortChatMessages(merged)
+	a.messages.Set(merged)
+	a.timelineCursor.Set(page.NextCursor)
+	a.timelineHasMore.Set(page.HasMore)
+	if anchorID == "" || a.chatList == nil || !a.chatList.Valid() {
+		return
+	}
+	for i, message := range merged {
+		if message.id == anchorID {
+			a.chatList.ScrollTo(i, s.Start)
+			break
+		}
+	}
+}

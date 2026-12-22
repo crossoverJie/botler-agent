@@ -98,6 +98,47 @@ func TestDispatchWriteTaskSucceeds(t *testing.T) {
 	}
 }
 
+func TestDispatchForwardsStreamingText(t *testing.T) {
+	setup(t, 20)
+	runner.SetRuntimeForTest(&fake.Runtime{Steps: []fake.Step{{Text: "streamed reply"}}})
+	var deltas []string
+	res := Dispatch(context.Background(), "run the task", Options{
+		ID:      "desktop:delta:1",
+		Source:  "desktop",
+		OnDelta: func(delta string) { deltas = append(deltas, delta) },
+	})
+	if res.Status != logs.StatusSuccess {
+		t.Fatalf("status = %q, text = %q", res.Status, res.Text)
+	}
+	if got := strings.Join(deltas, ""); got != "streamed reply" {
+		t.Fatalf("deltas = %q, want streamed reply", got)
+	}
+}
+
+func TestDispatchCancelsTaskWaitingInQueue(t *testing.T) {
+	setup(t, 20)
+	if !acquire(context.Background()) {
+		t.Fatal("could not hold the dispatch chain")
+	}
+	defer release()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan Result, 1)
+	go func() {
+		done <- Dispatch(ctx, "waiting", Options{ID: "desktop:cancel:queued", Source: "desktop"})
+	}()
+	time.Sleep(30 * time.Millisecond)
+	cancel()
+	select {
+	case res := <-done:
+		if res.Status != logs.StatusCancelled {
+			t.Fatalf("status = %q, want cancelled", res.Status)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("queued cancellation did not return")
+	}
+}
+
 func TestDispatchDeduplicatesWithinWindow(t *testing.T) {
 	setup(t, 20)
 	runner.SetRuntimeForTest(&fake.Runtime{Steps: []fake.Step{{Text: "ok"}}})

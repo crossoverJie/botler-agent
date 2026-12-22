@@ -59,6 +59,12 @@ botler "早上吃了个馒头"
 # 4b. 常驻服务模式（按 .env 启动消息渠道 / 调度器 / WebUI）
 botler
 # 或在仓库目录管理后台进程：go run ./scripts/botlerctl restart
+
+# 4c.（可选）编译并运行 MyGo 原生桌面客户端
+make build-desktop
+./botler-desktop
+# 桌面端已内置后端 helper，无需额外安装 `botler`；也可仅连接本机 loopback 或已有 tsnet 节点。
+# 构建时会把当前平台所需的原生终端运行库放到可执行文件旁边，首次打开 Agent 时不再从 GitHub 下载。
 ```
 
 ### 方式 B — Docker 部署（NAS / 容器）
@@ -74,7 +80,7 @@ docker run --rm -v "$PWD/config:/config" crossoverjie/botler-agent:latest init
 # 3. 启动容器（镜像默认已开启 WebUI :8900、调度器与健康监控 :8899）
 docker run -d --name botler --restart unless-stopped \
   -e TZ=Asia/Shanghai \
-  -p 8900:8900 \
+  -p 8900:8900 -p 127.0.0.1:8901:8901 \
   -v "$PWD/config:/config" \
   -v "$PWD/data:/data" \
   crossoverjie/botler-agent:latest
@@ -124,6 +130,7 @@ Scheduler ──► dispatch(schedule.message) ──► deliver() 推送（主�
 - **多消息渠道**（[详情](docs/configuration-zh.md#消息渠道telegram--飞书--微信)）：支持 **Telegram**（长轮询 + 代理）、**飞书**（事件 Webhook 含解密）与 **微信 iLink**（扫码登录、入站图片视觉识别与图文批处理合并、出站发图、24h 会话续期提醒），内置零成本问候短路与最近对话上下文。
 - **模型网关与自动容灾**（[详情](docs/configuration-zh.md#自定义模型供应商providersjson)）：内置 `anthropic` 之外，可在 `providers.json` 中配置任意 `openai-completions` / `anthropic-messages` 兼容网关，支持流式中断重试与多供应商优先级 Fallback 链。
 - **定时调度器**（[详情](docs/configuration-zh.md#定时调度器schedulesjson)）：支持 `cron` / `interval` / `at` / `once` 四类触发器、免打扰时间窗、失败重试、多渠道兜底推送，以及中国法定工作日门控（`holidayMode: "workday"`，自动跳过法定节假日并识别调休补班）。
+- **原生桌面端**（[设计](docs/design/desktop-app.md)）：MyGo 原生客户端，统一 Telegram / 微信 / 桌面时间轴、流式回复与取消、200 条离线缓存、原生 Schedules / Search / Data / Activity 页面、内嵌 tsnet、`botler-home` WebView，以及本地编码 Agent 终端标签。
 - **WebUI 与监控**（[详情](docs/configuration-zh.md#webui-与健康度监控)）：提供本地任务日志与 Token 统计界面（`127.0.0.1:8900`）及 Prometheus/JSON 健康度端点（`127.0.0.1:8899` `/healthz`、`/metrics`）。
 
 <p align="center">

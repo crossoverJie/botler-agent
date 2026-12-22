@@ -1,0 +1,259 @@
+package main
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+type httpServer struct {
+	server *http.Server
+	listen net.Listener
+	base   string
+}
+
+func (s *httpServer) Close() {
+	if s == nil {
+		return
+	}
+	if s.server != nil {
+		_ = s.server.Close()
+	}
+	if s.listen != nil {
+		_ = s.listen.Close()
+	}
+}
+
+var (
+	dataGridStyle = s.Of(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Padding(18))
+	dataCardStyle = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Gap(8), s.Radius(12),
+		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Shadow(cardShadow),
+		s.Hover(s.Background(s.Palette.SurfaceHover), s.BorderColor(s.Palette.BorderStrong)))
+	dataIconWrap = s.Of(s.Width(40), s.Height(40), s.Radius(10), s.Align(s.Center), s.Justify(s.Center),
+		s.Background(s.Palette.SurfaceHover))
+	dataPaneStyle = s.Of(s.Grow(1), s.MinHeight(0), s.MinWidth(0), s.Padding(0, 12, 12, 12))
+	webViewStyle  = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Radius(10), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+)
+
+const botlerHomeHideJS = `(function(){var old=document.getElementById('botler-desktop-hide');if(!old){var s=document.createElement('style');s.id='botler-desktop-hide';s.textContent='#botler-nav-host{display:none!important}';document.head&&document.head.appendChild(s);}var n=document.getElementById('botler-nav-host');if(n)n.style.display='none';})()`
+
+func (a *desktopApp) prepareWebRules() {
+	go func() {
+		rules, err := mygo.CompileContentRules("botler-home", `[
+			{"trigger":{"url-filter":".*","if-top-url":["^file://.*"]},"action":{"type":"css-display-none","selector":"#botler-nav-host"}},
+			{"trigger":{"url-filter":".*","if-top-url":["^http://127\\.0\\.0\\.1:.*"]},"action":{"type":"css-display-none","selector":"#botler-nav-host"}}
+		]`)
+		if err != nil {
+			return
+		}
+		a.win.Update(func() { a.webRules = rules })
+	}()
+}
+
+func (a *desktopApp) dataView() {
+	ui.Column().Style(pageColumn).Children(func() {
+		ui.Show(func() bool { return a.activeProject.Get() != "" }, a.projectView, a.dataHomeView)
+	})
+}
+
+func (a *desktopApp) dataHomeView() {
+	ui.Column().Style(pageColumn).Children(func() {
+		pageHeader("Data", a.profile.BotlerHomeDir, func() {
+			iconTextButton(icons.refresh, "Reload projects", a.loadProjectsLocal)
+		})
+		ui.Show(func() bool { return a.projectError.Get() != "" }, func() {
+			banner(a.projectError, "", nil)
+		})
+		ui.Box().Style(pageBody).Children(func() {
+			ui.Show(func() bool { return len(a.projects.Get()) == 0 }, func() {
+				emptyStateView(icons.folder, "No botler-home projects found",
+					"Set BOTLER_HOME_DIR in Settings or create projects.json in the local botler-home directory.", "", nil)
+			}, func() {
+				ui.GridView(a.projects, func(item homeProject) string { return item.ID }, func(item homeProject, _ ui.ListRow) {
+					ui.Column().Style(dataCardStyle).Children(func() {
+						ui.Box().Style(dataIconWrap).Children(func() {
+							if item.Icon != "" {
+								ui.Text(item.Icon).Style(s.FontSize(20))
+							} else {
+								iconGlyph(icons.grid, 20)
+							}
+						})
+						ui.Text(item.Name).Style(s.FontSize(15), s.FontWeight(s.Semibold), s.SingleLine(true))
+						ui.Text(item.Desc).Style(smallMutedStyle, s.MaxLines(2))
+						if item.URL != "" {
+							ui.Text("Opens in browser").Style(smallFaintStyle)
+						}
+					})
+				}).CellSize(240, 138).OnActivate(a.openProject).Style(dataGridStyle).Label("Data projects")
+			})
+		})
+	})
+}
+
+func (a *desktopApp) projectView() {
+	project, ok := a.projectByID(a.activeProject.Get())
+	if !ok {
+		ui.Column().Style(pageColumn).Children(func() {
+			ui.Row().Style(pageHeaderStyle, s.NoShrink(true)).Children(func() {
+				iconTextButton(icons.chevronLeft, "Back to Data", func() { a.activeProject.Set("") })
+			})
+			ui.Column().Style(pageBody).Children(func() {
+				emptyStateView(icons.grid, "Project not found", "Choose another project from the Data page.", "Back to Data", func() {
+					a.activeProject.Set("")
+				})
+			})
+		})
+		return
+	}
+	ui.Column().Style(pageColumn).Children(func() {
+		ui.Row().Style(pageHeaderStyle, s.NoShrink(true)).Children(func() {
+			iconTextButton(icons.chevronLeft, "Back to Data", func() { a.activeProject.Set("") })
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+					if project.Icon != "" {
+						ui.Text(project.Icon)
+					} else {
+						iconGlyph(icons.grid, 17)
+					}
+					ui.Text(project.Name).Style(pageTitleStyle).Style(s.SingleLine(true))
+				})
+				ui.Text(project.Path).Style(smallMutedStyle).Style(s.SingleLine(true))
+			})
+			iconButton(icons.refresh, "Refresh project", func() {
+				if a.webview != nil && a.webview.Page() != nil {
+					a.webview.Page().Reload()
+				}
+			})
+			iconMenuButton(icons.more, "More project actions", func(menu *ui.Menu) {
+				menu.Item("Open in system browser").OnClick(func() { a.openProjectExternally(project) })
+			})
+		})
+		ui.Column().Style(dataPaneStyle).Children(func() {
+			if a.webview != nil {
+				ui.WebView(a.webview).Style(webViewStyle)
+			}
+		})
+	})
+}
+
+func (a *desktopApp) openProject(project homeProject) {
+	if project.URL != "" {
+		_ = mygo.Shell.OpenExternal(project.URL)
+		return
+	}
+	index := filepath.Join(a.profile.BotlerHomeDir, filepath.FromSlash(project.Path), "index.html")
+	if _, err := os.Stat(index); err != nil {
+		a.projectError.Set("Project page not found: " + index)
+		return
+	}
+	if err := a.ensureWebView(); err != nil {
+		a.projectError.Set("Cannot create WebView: " + err.Error())
+		return
+	}
+	fileURL := (&url.URL{Scheme: "file", Path: index}).String()
+	a.activeProject.Set(project.ID)
+	if err := a.webview.Page().LoadURL(fileURL); err != nil {
+		a.openViaLoopback()
+	}
+}
+
+func (a *desktopApp) openProjectExternally(project homeProject) {
+	if project.URL != "" {
+		_ = mygo.Shell.OpenExternal(project.URL)
+		return
+	}
+	index := filepath.Join(a.profile.BotlerHomeDir, filepath.FromSlash(project.Path), "index.html")
+	_ = mygo.Shell.OpenPath(index)
+}
+
+func (a *desktopApp) ensureWebView() error {
+	if a.webview != nil {
+		return nil
+	}
+	opts := mygo.WebViewOptions{}
+	if a.webRules != nil {
+		opts.Page.ContentRules = []*mygo.ContentRules{a.webRules}
+	}
+	view, err := a.win.NewWebView(opts)
+	if err != nil {
+		return err
+	}
+	view.Page().OnDidFinishLoad(func() {
+		_, _ = view.Page().Eval(botlerHomeHideJS)
+	})
+	view.Page().OnDidFailLoad(func(loadErr *mygo.LoadError) {
+		if strings.HasPrefix(loadErr.URL, "file://") {
+			a.openViaLoopback()
+		}
+	})
+	a.webview = view
+	return nil
+}
+
+func (a *desktopApp) openViaLoopback() {
+	project, ok := a.projectByID(a.activeProject.Peek())
+	if !ok {
+		return
+	}
+	if a.webServer == nil {
+		server, err := startStaticFileServer(a.profile.BotlerHomeDir)
+		if err != nil {
+			a.projectError.Set("File fallback server failed: " + err.Error())
+			return
+		}
+		a.webServer = server
+	}
+	projectPath := strings.TrimSuffix(strings.TrimPrefix(filepath.ToSlash(project.Path), "/"), "/")
+	target := a.webServer.base + "/" + projectPath + "/index.html"
+	if err := a.webview.Page().LoadURL(target); err != nil {
+		a.projectError.Set("WebView navigation failed: " + err.Error())
+	}
+}
+
+func startStaticFileServer(root string) (*httpServer, error) {
+	info, err := os.Stat(root)
+	if err != nil || !info.IsDir() {
+		if err == nil {
+			err = errors.New("not a directory")
+		}
+		return nil, err
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	var token [16]byte
+	if _, err := rand.Read(token[:]); err != nil {
+		_ = listener.Close()
+		return nil, err
+	}
+	prefix := "/" + hex.EncodeToString(token[:])
+	mux := http.NewServeMux()
+	mux.Handle(prefix+"/", http.StripPrefix(prefix, http.FileServer(http.Dir(root))))
+	server := &http.Server{
+		Handler: mux,
+	}
+	instance := &httpServer{
+		server: server,
+		listen: listener,
+		base:   "http://" + listener.Addr().String() + prefix,
+	}
+	go func() {
+		err := server.Serve(listener)
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			fmt.Fprintln(os.Stderr, "[botler-desktop] static file server:", err)
+		}
+	}()
+	return instance, nil
+}

@@ -278,6 +278,40 @@ func TestConstructors(t *testing.T) {
 	}
 }
 
+func TestOpenAICompleteStreamForwardsTextDeltas(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = fmt.Fprint(w, "data: {\"id\":\"s1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"hel\"},\"finish_reason\":null}]}\n\n")
+		_, _ = fmt.Fprint(w, "data: {\"id\":\"s1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"lo\"},\"finish_reason\":null}]}\n\n")
+		_, _ = fmt.Fprint(w, "data: {\"id\":\"s1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	rt, err := NewOpenAI(context.Background(), OpenAIConfig{
+		Provider: "stub", BaseURL: srv.URL + "/v1", APIKey: "k", Model: "m", HTTPClient: srv.Client(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var deltas []string
+	msg, err := rt.CompleteStream(context.Background(), agentrt.Request{
+		Messages: []agentrt.Message{{Role: agentrt.RoleUser, Parts: []agentrt.Part{{Type: agentrt.PartText, Text: "hi"}}}},
+	}, func(delta string) {
+		deltas = append(deltas, delta)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(deltas, ""); got != "hello" {
+		t.Fatalf("streamed deltas = %q, want hello", got)
+	}
+	if msg.Text() != "hello" {
+		t.Fatalf("aggregated text = %q, want hello", msg.Text())
+	}
+}
+
 func TestOpenAIStreamDropAndStatusClassificationIntegration(t *testing.T) {
 	var attempt atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

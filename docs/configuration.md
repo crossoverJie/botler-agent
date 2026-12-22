@@ -215,6 +215,18 @@ See [`.env.example`](../.env.example) for a copy-ready template.
 | `WEBUI_ENABLED` | `=1` starts the local task-log WebUI |
 | `WEBUI_HOST` | WebUI bind address (default `127.0.0.1`; Docker image sets `0.0.0.0`) |
 | `WEBUI_PORT` | WebUI port (default `8900`) |
+| `DESKTOP_API_ENABLED` | `=1` starts the desktop service API (the desktop helper enables it automatically) |
+| `DESKTOP_API_HOST` | Loopback listener bind host (default `127.0.0.1`; Docker image sets `0.0.0.0`) |
+| `DESKTOP_API_PORT` | Loopback listener port (default `0` for a helper random port; Docker image uses `8901`) |
+| `DESKTOP_API_ADVERTISE_PORT` | Host port recorded in the runtime file when Docker publishes a different host port (default `0` = listener port) |
+| `DESKTOP_API_RUNTIME_FILE` | Owner-only `0600` runtime file with URL, port, PID and bearer token (default `~/.botler-agent/desktop-runtime.json`) |
+| `DESKTOP_TSNET_ENABLED` | `=1` adds the embedded tsnet listener for remote desktop clients |
+| `DESKTOP_TSNET_HOSTNAME` | tsnet node hostname (default `botler-me`) |
+| `DESKTOP_TSNET_OWNER` | Required owner login allowed by remote-listener `WhoIs` checks; tagged devices without a user identity are rejected |
+| `DESKTOP_TSNET_PORT` | Remote listener port inside the tailnet (default `8901`) |
+| `DESKTOP_TSNET_STATE_DIR` | Persistent tsnet node state directory (default `~/.botler-agent/tsnet`) |
+| `DESKTOP_TSNET_AUTH_KEY` | Optional auth key for unattended first registration; persisted node state is reused afterward |
+| `BOTLER_HOME_DIR` | Local `botler-home` directory for the desktop Data page and system browser fallback (default `~/botler-home`) |
 | `BOTLER_LOG_DIR` | Task-log JSONL directory (default `~/.botler-agent/task-logs/`) |
 | `MONITOR_ENABLED` | `!=0` enables standalone health/metrics server (default `1`; `=0` disables port only) |
 | `MONITOR_PORT` | Health/metrics server port (default `8899`; avoid `3000` / `8900`) |
@@ -258,6 +270,57 @@ See [`.env.example`](../.env.example) for a copy-ready template.
 | `HISTORY_BOUNDED_LIKE_LIMIT` | Candidate cap for single-Han and non-CJK 1-2 character fallback searches; values above `10000` are clamped |
 | `HISTORY_RECALL_MAX_RESULTS` | Maximum records in automatic recall (capped at `3`; default `3`) |
 | `TASK_LOG_RETENTION` | Retention for source task logs and their imported history copies (default `0`: source logs and imported copies do not expire automatically) |
+
+### Desktop service API
+
+The native desktop client talks to the same Botler backend as the IM channels. The service
+publishes one HTTP protocol on two listeners:
+
+- **Loopback**: `127.0.0.1` with the per-start bearer token from `DESKTOP_API_RUNTIME_FILE`. The
+  file is written with mode `0600`; the token is never placed in a client connection link.
+- **Remote**: an embedded `tsnet` listener encrypted by Tailscale/WireGuard. Requests are admitted
+  only when `WhoIs` resolves the configured `DESKTOP_TSNET_OWNER`; no arbitrary URL or raw
+  `IP:port` remote endpoint is accepted by the desktop client.
+
+Local development uses the detached helper:
+
+```bash
+botler desktop-helper start
+botler desktop-helper status
+botler desktop-helper stop
+```
+
+The helper uses a per-profile lock file and an authenticated health probe so duplicate starts are
+rejected and closing the UI does not stop channels or scheduled tasks. For Docker, bind the
+container listener to `0.0.0.0:8901`, keep `/config` mounted so the desktop client can read the
+runtime file, and publish the port only to host loopback:
+
+```bash
+docker run -p 127.0.0.1:8901:8901 -v botler-config:/config ... botler:dev
+```
+
+If the host port differs from `8901`, set `DESKTOP_API_ADVERTISE_PORT` to the published host port.
+On Linux, run the container with the host user's UID/GID (the same ownership approach used in
+`docs/docker-git-push.md`) so the host desktop client can read the `0600` runtime file.
+The desktop timeline requires `CONVERSATION_ARCHIVE_ENABLED=1`; backend Search additionally
+requires `HISTORY_SEARCH_ENABLED=1`.
+
+The native `botler-desktop` executable contains this helper mode itself. Leaving `Helper binary`
+empty in Settings spawns the same `botler-desktop` executable with the internal
+`desktop-helper run` mode, so a packaged desktop download does not require a second `botler`
+binary. The standalone `botler desktop-helper ...` commands above remain available for CLI and
+debugging workflows.
+
+Desktop lifecycle:
+
+- Clicking the macOS red close button hides the main window; the app and an app-managed helper keep
+  running. Clicking the Dock icon (or activating the app) shows the window again.
+- A full app quit (`Cmd-Q`, menu `Quit`, `SIGINT`/`Ctrl-C`) stops the helper only when the profile
+  uses `Run backend in this app`. A Docker or externally managed backend is never stopped.
+- The next launch checks for a running helper, then starts one automatically when needed; a healthy
+  helper is reused.
+- `.env` and `providers.json` are read when the helper starts, so a full quit followed by relaunch
+  picks up changes. Settings also provides an explicit `Restart backend` action.
 
 When `MEMORY_REFLECTION_ENABLED=1`, reflection sends a bounded JSON snapshot to the dedicated `MEMORY_REFLECTION_PROVIDER` / `MEMORY_REFLECTION_MODEL`. The snapshot can include `user_text` and `reply_text` (each truncated to at most 4000 runes), an opaque identity reference, project/signal/outcome/task metadata, attachment types, and content-free run outcomes; the serialized snapshot is capped at 8000 characters. It excludes system prompts, injected memory, full tool arguments/results, script stderr, hidden thinking, and conversation archives. The reflection provider may be different from `PI_PROVIDER`, so confirm its privacy and billing terms before enabling.
 

@@ -274,11 +274,20 @@ type RetryingRuntime struct {
 
 // Complete executes Inner.Complete and retries transient failures up to MaxRetries times.
 func (r *RetryingRuntime) Complete(ctx context.Context, req Request) (*Message, error) {
+	return r.complete(ctx, req, nil)
+}
+
+// CompleteStream preserves text deltas while applying the same retry policy as Complete.
+func (r *RetryingRuntime) CompleteStream(ctx context.Context, req Request, onDelta DeltaFunc) (*Message, error) {
+	return r.complete(ctx, req, onDelta)
+}
+
+func (r *RetryingRuntime) complete(ctx context.Context, req Request, onDelta DeltaFunc) (*Message, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	for attempt := 0; ; attempt++ {
-		reply, err := r.Inner.Complete(ctx, req)
+		reply, err := CompleteStream(ctx, r.Inner, req, onDelta)
 		if err == nil {
 			return reply, nil
 		}
@@ -355,6 +364,15 @@ type FallbackRuntime struct {
 
 // Complete tries each runtime in Chain until one succeeds or an error cannot advance.
 func (f *FallbackRuntime) Complete(ctx context.Context, req Request) (*Message, error) {
+	return f.complete(ctx, req, nil)
+}
+
+// CompleteStream preserves text deltas while applying the same fallback policy as Complete.
+func (f *FallbackRuntime) CompleteStream(ctx context.Context, req Request, onDelta DeltaFunc) (*Message, error) {
+	return f.complete(ctx, req, onDelta)
+}
+
+func (f *FallbackRuntime) complete(ctx context.Context, req Request, onDelta DeltaFunc) (*Message, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -364,7 +382,7 @@ func (f *FallbackRuntime) Complete(ctx context.Context, req Request) (*Message, 
 		if i > 0 {
 			callReq = stripThinking(req)
 		}
-		reply, err := rt.Complete(ctx, callReq)
+		reply, err := CompleteStream(ctx, rt, callReq, onDelta)
 		if err == nil {
 			return reply, nil
 		}
@@ -433,13 +451,22 @@ func WrapBudget(rt Runtime, d time.Duration, onEvent func(RetryEvent)) Runtime {
 }
 
 func (b *budgetRuntime) Complete(ctx context.Context, req Request) (*Message, error) {
+	return b.complete(ctx, req, nil)
+}
+
+// CompleteStream preserves text deltas while applying the whole-call time budget.
+func (b *budgetRuntime) CompleteStream(ctx context.Context, req Request, onDelta DeltaFunc) (*Message, error) {
+	return b.complete(ctx, req, onDelta)
+}
+
+func (b *budgetRuntime) complete(ctx context.Context, req Request, onDelta DeltaFunc) (*Message, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	callerAlive := ctx.Err() == nil
 	bctx, cancel := context.WithTimeout(ctx, b.d)
 	defer cancel()
-	msg, err := b.inner.Complete(bctx, req)
+	msg, err := CompleteStream(bctx, b.inner, req, onDelta)
 	if err != nil && callerAlive && ctx.Err() == nil && errors.Is(bctx.Err(), context.DeadlineExceeded) {
 		notify(bctx, b.OnEvent, RetryEvent{
 			Kind:    "budget-exhausted",

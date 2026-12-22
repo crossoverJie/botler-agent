@@ -4,6 +4,7 @@
 # pushes; the GitHub Release workflow builds the cross-platform binaries from that tag.
 
 BINARY  := botler
+DESKTOP_BINARY ?= botler-desktop
 PKG     := ./cmd/botler
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo "")
@@ -13,12 +14,16 @@ LDFLAGS := -s -w -X github.com/crossoverJie/botler-agent/internal/version.Versio
 IMAGE ?= botler-agent
 TAG   ?= dev
 
-.PHONY: all build test lint fmt vet clean current check-clean release tag cover cover-check cover-update cover-html image
+.PHONY: all build build-desktop test lint fmt vet clean current check-clean release tag cover cover-check cover-update cover-html image
 
 all: build
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o $(BINARY) $(PKG)
+
+build-desktop:
+	go run ./scripts/desktopnatives -out "$(dir $(DESKTOP_BINARY))"
+	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DESKTOP_BINARY) ./cmd/botler-desktop
 
 test:
 	go test ./...
@@ -60,7 +65,7 @@ image:
 		-t $(IMAGE):$(TAG) .
 
 clean:
-	rm -f $(BINARY)
+	rm -f $(BINARY) $(DESKTOP_BINARY) libghostty-vt.dylib libghostty-vt.so ghostty-vt.dll
 	rm -rf dist/
 
 current:

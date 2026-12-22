@@ -97,6 +97,18 @@ type Config struct {
 	WeChatReminderHours              int
 	WeChatImageBatchSeconds          int
 	GitPush                          bool
+	BotlerHomeDir                    string
+	DesktopAPIEnabled                bool
+	DesktopAPIHost                   string
+	DesktopAPIPort                   int
+	DesktopAPIAdvertisePort          int
+	DesktopRuntimeFile               string
+	DesktopTSNetEnabled              bool
+	DesktopTSNetHostname             string
+	DesktopTSNetStateDir             string
+	DesktopTSNetAuthKey              string
+	DesktopTSNetOwner                string
+	DesktopTSNetPort                 int
 	WebUIEnabled                     bool
 	WebUIPort                        int
 	WebUIHost                        string
@@ -262,6 +274,18 @@ func Load() *Config {
 		WeChatReminderHours:              parseWeChatReminderHours(),
 		WeChatImageBatchSeconds:          parseWeChatImageBatchSeconds(),
 		GitPush:                          os.Getenv("GIT_PUSH") == "1",
+		BotlerHomeDir:                    envOr("BOTLER_HOME_DIR", defaultBotlerHomeDir()),
+		DesktopAPIEnabled:                os.Getenv("DESKTOP_API_ENABLED") == "1",
+		DesktopAPIHost:                   envOr("DESKTOP_API_HOST", "127.0.0.1"),
+		DesktopAPIPort:                   envInt("DESKTOP_API_PORT", 0),
+		DesktopAPIAdvertisePort:          envInt("DESKTOP_API_ADVERTISE_PORT", 0),
+		DesktopRuntimeFile:               envOr("DESKTOP_API_RUNTIME_FILE", filepath.Join(UserConfigDir(), "desktop-runtime.json")),
+		DesktopTSNetEnabled:              os.Getenv("DESKTOP_TSNET_ENABLED") == "1",
+		DesktopTSNetHostname:             envOr("DESKTOP_TSNET_HOSTNAME", "botler-me"),
+		DesktopTSNetStateDir:             envOr("DESKTOP_TSNET_STATE_DIR", filepath.Join(UserConfigDir(), "tsnet")),
+		DesktopTSNetAuthKey:              os.Getenv("DESKTOP_TSNET_AUTH_KEY"),
+		DesktopTSNetOwner:                os.Getenv("DESKTOP_TSNET_OWNER"),
+		DesktopTSNetPort:                 envInt("DESKTOP_TSNET_PORT", 8901),
 		WebUIEnabled:                     os.Getenv("WEBUI_ENABLED") == "1",
 		WebUIPort:                        envInt("WEBUI_PORT", 8900),
 		WebUIHost:                        envOr("WEBUI_HOST", "127.0.0.1"),
@@ -348,6 +372,14 @@ func envOr(key, def string) string {
 		return v
 	}
 	return def
+}
+
+func defaultBotlerHomeDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, "botler-home")
 }
 
 func envInt(key string, def int) int {

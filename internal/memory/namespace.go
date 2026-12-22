@@ -96,7 +96,7 @@ func Resolve(acc Access, scope Scope, project *string, cfg *config.Config) (Name
 	case "cli":
 		return resolvePrincipalScope(acc, scope, project, cfg, "cli", strings.TrimSpace(id.PrincipalID))
 
-	case "telegram", "wechat":
+	case "telegram", "wechat", "desktop":
 		return resolvePrincipalScope(acc, scope, project, cfg, ch, strings.TrimSpace(id.PrincipalID))
 
 	default:
@@ -159,7 +159,7 @@ func CheckWrite(acc Access, ns Namespace, cfg *config.Config) error {
 			return errf("scheduler tasks may only write project memory")
 		}
 		return nil
-	case "telegram", "wechat":
+	case "telegram", "wechat", "desktop":
 		return nil
 	case "cli":
 		return nil
@@ -173,7 +173,7 @@ func DefaultScope(id identity.Identity) Scope {
 	switch ch {
 	case "scheduler":
 		return ScopeProject
-	case "telegram", "wechat":
+	case "telegram", "wechat", "desktop":
 		return ScopeGlobal
 	default:
 		return ScopeGlobal

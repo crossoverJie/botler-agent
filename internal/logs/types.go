@@ -23,6 +23,7 @@ const (
 	StatusError            TaskStatus = "error"
 	StatusDuplicate        TaskStatus = "duplicate"
 	StatusUnknownProject   TaskStatus = "unknown-project"
+	StatusCancelled        TaskStatus = "cancelled"
 )
 
 // TaskLog phases.

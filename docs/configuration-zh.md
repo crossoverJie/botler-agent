@@ -215,6 +215,18 @@
 | `WEBUI_ENABLED` | `=1` 启动本地任务日志 WebUI |
 | `WEBUI_HOST` | WebUI 绑定地址（宿主机默认 `127.0.0.1`，Docker 镜像默认 `0.0.0.0`） |
 | `WEBUI_PORT` | WebUI 监听端口（默认 `8900`） |
+| `DESKTOP_API_ENABLED` | `=1` 启动桌面服务 API（桌面 helper 会自动启用） |
+| `DESKTOP_API_HOST` | loopback listener 绑定地址（默认 `127.0.0.1`；Docker 镜像默认 `0.0.0.0`） |
+| `DESKTOP_API_PORT` | loopback listener 端口（helper 默认 `0` 随机端口；Docker 镜像使用 `8901`） |
+| `DESKTOP_API_ADVERTISE_PORT` | 发布到不同宿主机端口时写入 runtime 文件的端口（默认 `0` = 实际监听端口） |
+| `DESKTOP_API_RUNTIME_FILE` | 仅 owner 可读的 `0600` runtime 文件，含 URL、端口、PID 与 bearer token（默认 `~/.botler-agent/desktop-runtime.json`） |
+| `DESKTOP_TSNET_ENABLED` | `=1` 启动内嵌 tsnet listener，供远程桌面客户端访问 |
+| `DESKTOP_TSNET_HOSTNAME` | tsnet 节点名（默认 `botler-me`） |
+| `DESKTOP_TSNET_OWNER` | 远程 listener 通过 `WhoIs` 允许的 owner 登录名；无用户身份的 tagged device 默认拒绝 |
+| `DESKTOP_TSNET_PORT` | tailnet 内远程 listener 端口（默认 `8901`） |
+| `DESKTOP_TSNET_STATE_DIR` | tsnet 节点状态目录（默认 `~/.botler-agent/tsnet`） |
+| `DESKTOP_TSNET_AUTH_KEY` | 无人值守首次注册用的可选 auth key；之后复用持久化节点状态 |
+| `BOTLER_HOME_DIR` | 桌面 Data 页使用的本地 `botler-home` 目录（默认 `~/botler-home`） |
 | `BOTLER_LOG_DIR` | 任务日志 JSONL 目录（默认 `~/.botler-agent/task-logs/`） |
 | `MONITOR_ENABLED` | `!=0` 启用独立健康/指标端口（默认 `1`；`=0` 仅关闭独立端口） |
 | `MONITOR_PORT` | 健康/指标服务端口（默认 `8899`，避开 `3000` / `8900`） |
@@ -258,6 +270,40 @@
 | `HISTORY_BOUNDED_LIKE_LIMIT` | 单汉字和非 CJK 一至两字符退化路径的候选上限；大于 `10000` 会被压到上限 |
 | `HISTORY_RECALL_MAX_RESULTS` | 自动召回最多注入的记录数（硬上限 `3`，默认 `3`） |
 | `TASK_LOG_RETENTION` | 源任务日志及其已导入历史副本的保留期（默认 `0`：源日志和导入副本都不自动过期） |
+
+### 桌面服务 API
+
+原生桌面客户端与 IM 渠道共用同一个 Botler 后端。服务只在两个 listener 上暴露同一套 HTTP
+协议：本机 `127.0.0.1` loopback 使用 `DESKTOP_API_RUNTIME_FILE` 中每次启动生成的 bearer
+token；远程 listener 由内嵌 `tsnet` 创建，并逐请求检查 `WhoIs` 是否等于
+`DESKTOP_TSNET_OWNER`。桌面客户端不接受任意 URL 或裸 `IP:port` 远程直连。
+
+本地开发使用独立的 detached helper；关闭 UI 不会停止 IM 渠道或定时任务：
+
+```bash
+botler desktop-helper start
+botler desktop-helper status
+botler desktop-helper stop
+```
+
+Docker 部署时，容器内 listener 绑定 `0.0.0.0:8901`，`/config` 必须挂载给宿主机桌面端读取
+runtime 文件，端口只发布到宿主机 loopback：`-p 127.0.0.1:8901:8901`。如宿主机端口不同，
+设置 `DESKTOP_API_ADVERTISE_PORT`。Linux 上应使用宿主机用户相同的 UID/GID 运行容器（方式与
+`docs/docker-git-push.md` 一致），确保宿主机桌面端可读取 `0600` runtime 文件。桌面统一时间轴要求
+`CONVERSATION_ARCHIVE_ENABLED=1`，后端 Search 还要求 `HISTORY_SEARCH_ENABLED=1`。
+
+桌面端 `botler-desktop` 自身已内置 helper 模式。Settings 中 `Helper binary` 留空时，应用会启动
+当前 `botler-desktop` 可执行文件的内部 `desktop-helper run` 模式，因此正式分发的桌面端不需要再
+额外安装一份 `botler`。上面的 `botler desktop-helper ...` 命令继续保留给 CLI 调试使用。
+
+桌面端生命周期：
+
+- 点击 macOS 左上角红灯只隐藏主窗口，应用和 App 管理的 helper 继续运行；再次点击 Dock 图标会重新显示窗口。
+- 完整退出（`Cmd-Q`、菜单 `Quit`、`SIGINT`/`Ctrl-C`）仅在当前 profile 为
+  `Run backend in this app` 时停止 helper；Docker 或其他外部后端不会被桌面端停止。
+- 下次启动会自动检查并复用健康 helper，不健康或不存在时自动启动，无需手动再点一次 Start。
+- `.env` 与 `providers.json` 在 helper 启动时读取；完整退出后重新启动即可加载新配置。Settings
+  也提供显式的 `Restart backend` 操作。
 
 开启 `MEMORY_REFLECTION_ENABLED=1` 后，反思会把有界 JSON 快照发送给专用的 `MEMORY_REFLECTION_PROVIDER` / `MEMORY_REFLECTION_MODEL`。快照可能包含 `user_text` 和 `reply_text`（各自最多截断到 4000 rune）、不透明身份引用、项目/触发信号/结果/任务元数据、附件类型以及不含正文的运行结果；序列化后的快照上限为 8000 字符。快照不包含系统提示词、注入记忆、完整工具参数/结果、脚本 stderr、隐藏思考或会话归档。反思 provider 可以与 `PI_PROVIDER` 不同，开启前请确认其隐私与计费条款。
 
