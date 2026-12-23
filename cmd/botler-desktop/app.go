@@ -149,8 +149,7 @@ type desktopApp struct {
 	timelineReachedEnd bool
 
 	searchQuery   *ui.Signal[string]
-	searchFrom    *ui.Signal[string]
-	searchTo      *ui.Signal[string]
+	searchDates   *ui.Signal[ui.DateRange]
 	searchResults *ui.Signal[[]desktopclient.SearchItem]
 	searchCursor  *ui.Signal[string]
 	searchMode    *ui.Signal[string]
@@ -253,8 +252,7 @@ func newDesktopApp(profile desktopclient.Profile) *desktopApp {
 		previewing:          signal(false),
 		previewImage:        signal[*chatImage](nil),
 		searchQuery:         signal(""),
-		searchFrom:          signal(""),
-		searchTo:            signal(""),
+		searchDates:         signal(ui.DateRange{}),
 		searchResults:       valueSignal([]desktopclient.SearchItem{}),
 		searchCursor:        signal(""),
 		searchMode:          signal("Local cache"),

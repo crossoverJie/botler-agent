@@ -27,12 +27,11 @@ func (a *desktopApp) searchView() {
 			query := ui.TextInput(a.searchQuery).Placeholder("Search history").OnSubmit(a.runSearch)
 			query.Style(s.Grow(1), s.MinWidth(180))
 			query.Label("Search history")
-			from := ui.TextInput(a.searchFrom).Placeholder("From YYYY-MM-DD").OnSubmit(a.runSearch)
-			from.Style(s.Width(130))
-			from.Label("From date")
-			to := ui.TextInput(a.searchTo).Placeholder("To YYYY-MM-DD").OnSubmit(a.runSearch)
-			to.Style(s.Width(130))
-			to.Label("To date")
+			dates := ui.DateRangeInput(a.searchDates)
+			dates.Label("Date range")
+			ui.Show(func() bool { return !a.searchDates.Get().IsZero() }, func() {
+				ui.Button("Clear").OnClick(func() { a.searchDates.Set(ui.DateRange{}) })
+			})
 			ui.PrimaryButton("Search").OnClick(a.runSearch).Disabled(func() bool {
 				return strings.TrimSpace(a.searchQuery.Get()) == "" || a.searchLoading.Get()
 			})
@@ -54,7 +53,7 @@ func (a *desktopApp) searchView() {
 						return ""
 					}
 					if a.searchQuery.Get() != "" && !a.searchLoading.Get() && a.searchNotice.Get() == "" {
-						return "Online search uses the backend history index when HISTORY_SEARCH_ENABLED=1; offline search matches the local 200-message cache."
+						return "Try a different keyword or adjust the date range."
 					}
 					return ""
 				}
@@ -95,20 +94,7 @@ func (a *desktopApp) runSearch() {
 	if query == "" {
 		return
 	}
-	from, err := parseDateBound(a.searchFrom.Peek(), false)
-	if err != nil {
-		a.searchNotice.Set("Invalid From date; use YYYY-MM-DD.")
-		return
-	}
-	to, err := parseDateBound(a.searchTo.Peek(), true)
-	if err != nil {
-		a.searchNotice.Set("Invalid To date; use YYYY-MM-DD.")
-		return
-	}
-	if from != nil && to != nil && *from > *to {
-		a.searchNotice.Set("From date must not be after To date.")
-		return
-	}
+	from, to := dateRangeBounds(a.searchDates.Peek())
 	a.searchLoading.Set(true)
 	a.searchNotice.Set("")
 	client := a.client
@@ -158,8 +144,7 @@ func (a *desktopApp) loadMoreSearch() {
 	if client == nil || cursor == "" || query == "" {
 		return
 	}
-	from, _ := parseDateBound(a.searchFrom.Peek(), false)
-	to, _ := parseDateBound(a.searchTo.Peek(), true)
+	from, to := dateRangeBounds(a.searchDates.Peek())
 	a.searchLoading.Set(true)
 	go func() {
 		result, err := client.Search(a.rootCtx, query, from, to, cursor, 10)
@@ -198,18 +183,30 @@ func (a *desktopApp) showLocalSearch(cache *desktopclient.CacheStore, query stri
 	a.searchCursor.Set("")
 }
 
-func parseDateBound(raw string, endOfDay bool) (*int64, error) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
+// dateRangeBounds converts a picked calendar range into the backend's inclusive epoch-millisecond
+// bounds: the first instant of the start day through the last millisecond of the end day.
+func dateRangeBounds(r ui.DateRange) (*int64, *int64) {
+	if r.IsZero() {
 		return nil, nil
 	}
-	value, err := time.ParseInLocation("2006-01-02", raw, time.Local)
-	if err != nil {
-		return nil, err
+	start, end := r.Start, r.End
+	if start.IsZero() {
+		start = end
 	}
-	if endOfDay {
-		value = value.Add(24*time.Hour - time.Millisecond)
+	if end.IsZero() {
+		end = start
 	}
-	ms := value.UnixMilli()
-	return &ms, nil
+	lo := localDay(start)
+	hi := localDay(end)
+	if lo.After(hi) {
+		lo, hi = hi, lo
+	}
+	from := lo.UnixMilli()
+	to := localDay(hi.AddDate(0, 0, 1)).Add(-time.Millisecond).UnixMilli()
+	return &from, &to
+}
+
+func localDay(t time.Time) time.Time {
+	y, m, d := t.In(time.Local).Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.Local)
 }
