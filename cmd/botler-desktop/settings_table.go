@@ -24,7 +24,7 @@ var settingsCategories = []settingsCategory{
 	{ID: "backend", Label: "Backend", Group: "Engine",
 		Detail: "Run the backend inside this app or connect to an existing one.", Icon: icons.server},
 	{ID: "tailscale", Label: "Tailscale", Group: "Engine",
-		Detail: "Expose the helper or reach a remote backend through Tailscale.", Icon: icons.globe},
+		Detail: "Cross-machine access only. The Backend role decides what this page shows.", Icon: icons.globe},
 	{ID: "paths", Label: "Paths", Group: "Engine",
 		Detail: "These paths configure the local helper and local native tools.", Icon: icons.folder},
 	{ID: "agent", Label: "Coding Agent", Group: "Agent",
@@ -131,11 +131,11 @@ func settingsSections(a *desktopApp) []settingSection {
 	roleHelp := func() string {
 		switch a.sfRole.Get() {
 		case desktopclient.RoleServerApp:
-			return "This app runs the backend helper. Tailscale exposure for that backend is configured under Tailscale."
+			return "Runs the backend helper in this app. Tailscale exposure is configured under Tailscale."
 		case desktopclient.RoleServerLocal:
-			return "This app connects to an existing backend on this computer (Docker or CLI) over loopback. Tailscale is not configured here; configure it inside Docker if other computers need access."
+			return "Connects to a Docker or CLI backend on this computer over loopback. Configure Tailscale inside Docker for remote access."
 		default:
-			return "Pure client requires Tailscale. Configure the client node name and server endpoint under Tailscale, then test the connection there."
+			return "Pure remote client. Tailscale is required; configure the client node and server endpoint under Tailscale."
 		}
 	}
 
@@ -143,7 +143,7 @@ func settingsSections(a *desktopApp) []settingSection {
 		{
 			Category: "appearance",
 			Title:    "Appearance",
-			Detail:   "Follow the operating system or fix the window to light or dark. Changing the theme applies immediately.",
+			Detail:   "Follow the operating system or fix the window to light or dark.",
 			Rows: []settingRow{
 				{
 					ID: "appearance-mode", Title: "Theme", Label: "Appearance",
@@ -160,19 +160,19 @@ func settingsSections(a *desktopApp) []settingSection {
 							return "System"
 						}
 					},
-					Help: "System follows the operating system's light or dark mode. The choice is saved straight away.",
+					Help: "System follows the OS; changes are saved immediately.",
 				},
 				{
 					ID: "show-status-bar", Title: "Status bar", Label: "Show status bar",
 					Kind: settingToggle, Bool: a.showStatusBar,
-					Help: "A quiet 24 DIP strip along the bottom shows the backend state, active model, token usage and current project. Off by default.",
+					Help: "Quiet bottom strip with backend state, model, tokens and project. Off by default.",
 				},
 			},
 		},
 		{
 			Category: "backend",
 			Title:    "Backend role",
-			Detail:   "Choose what this app is: it can run the backend, use a backend on this computer, or be a pure remote client.",
+			Detail:   "Run the backend inside this app or connect to an existing one.",
 			Rows: []settingRow{
 				{
 					ID: "backend-role", Title: "Role", Label: "Backend role",
@@ -191,24 +191,28 @@ func settingsSections(a *desktopApp) []settingSection {
 							return value
 						}
 					},
-					HelpFn: roleHelp,
+				},
+				{
+					ID: "backend-role-note", Title: "",
+					Kind: settingInfo, Wide: true,
+					Info: roleHelp,
 				},
 				{
 					ID: "open-at-login", Title: "At login", Label: "Open Botler at login",
 					Kind: settingToggle, Bool: a.sfOpenAtLogin,
-					Help: "Open the app and its backend when you sign in to this computer.",
+					Help: "Open the app and its backend when you sign in.",
 					Show: isServerApp,
 				},
 				{
 					ID: "helper-binary", Title: "Helper binary", Label: "Optional external helper binary",
 					Kind: settingText, Signal: a.sfHelperBinary, Placeholder: "Bundled helper when empty",
-					Help: "Leave empty to use the backend helper built into this app. Set a path only to run another botler binary.",
+					Help: "Optional. Empty uses the bundled helper.",
 					Show: isServerApp,
 				},
 				{
 					ID: "backend-controls", Title: "Backend",
 					Kind: settingAction,
-					Help: "The App starts a detached helper using the configured paths and the single-instance lock.",
+					Help: "Starts a detached helper using the configured paths.",
 					Show: isServerApp,
 					Buttons: []settingButton{
 						{Label: "Start backend", Primary: true, Disabled: a.backendActive, Action: func() { a.applyProfile(false); a.startBackend() }},
@@ -219,7 +223,7 @@ func settingsSections(a *desktopApp) []settingSection {
 				{
 					ID: "server-app-check", Title: "Backend connection",
 					Kind: settingAction,
-					Help: "Checks the backend helper this app started over local loopback. Tailscale is not used for this check.",
+					Help: "Checks the local helper backend over loopback. Tailscale is not used.",
 					Show: isServerApp,
 					Buttons: []settingButton{
 						{Label: "Check backend", Action: func() { a.applyProfile(false); a.connect() }},
@@ -228,7 +232,7 @@ func settingsSections(a *desktopApp) []settingSection {
 				{
 					ID: "local-backend-test", Title: "Local backend",
 					Kind: settingAction,
-					Help: "Tests the backend on this computer over loopback through this profile's runtime file. Tailscale is not used.",
+					Help: "Tests the local Docker/CLI backend over loopback. Tailscale is not used.",
 					Show: isServerLocal,
 					Buttons: []settingButton{
 						{Label: "Test local backend", Primary: true, Action: func() { a.applyProfile(false); a.connect() }},
@@ -243,7 +247,7 @@ func settingsSections(a *desktopApp) []settingSection {
 				{
 					ID: "client-remote-access", Title: "Remote access",
 					Kind: settingAction,
-					Help: "Pure client uses Tailscale. Configure the client node name and server endpoint under Tailscale.",
+					Help: "Pure client uses Tailscale. Configure and test it under Tailscale.",
 					Show: isClient,
 					Buttons: []settingButton{
 						{Label: "Open Tailscale settings", Primary: true, Action: func() { a.settingsCategory.Set("tailscale") }},
@@ -254,7 +258,7 @@ func settingsSections(a *desktopApp) []settingSection {
 		{
 			Category: "tailscale",
 			Title:    "Tailscale transport",
-			Detail:   "Tailscale is only for cross-machine access. The Backend role decides whether this page exposes a backend, connects to one, or explains where Tailscale is configured.",
+			Detail:   "Cross-machine access only. The Backend role decides what this page shows.",
 			Rows: []settingRow{
 				{
 					ID: "tailscale-expose", Title: "Expose", Label: "Expose via Tailscale",
@@ -263,20 +267,20 @@ func settingsSections(a *desktopApp) []settingSection {
 						if !a.sfExpose.Get() {
 							return "The helper remains loopback-only."
 						}
-						return "Exposes this app's backend helper to your tailnet. Remote clients must sign in with the Owner login."
+						return "Expose the backend helper to your tailnet."
 					},
 					Show: isServerApp,
 				},
 				{
 					ID: "tailscale-node", Title: "Node name", Label: "Node name",
 					Kind: settingText, Signal: a.sfTSNode, Placeholder: "botler-me",
-					Help: "MagicDNS node name for this backend on the tailnet.",
+					Help: "MagicDNS node name on your tailnet.",
 					Show: exposed,
 				},
 				{
 					ID: "tailscale-owner", Title: "Owner login", Label: "Allowed owner login",
 					Kind: settingText, Signal: a.sfTSOwner, Placeholder: "you@example.com",
-					Help: "Tailscale login name allowed to connect. Tagged devices and other accounts are rejected.",
+					Help: "Allowed Tailscale login (no tagged devices).",
 					Show: exposed,
 				},
 				{
@@ -316,7 +320,7 @@ func settingsSections(a *desktopApp) []settingSection {
 				{
 					ID: "tailscale-docker-env", Title: "Docker Tailscale setup",
 					Kind: settingAction,
-					Help: "Required container environment: DESKTOP_TSNET_ENABLED=1, DESKTOP_TSNET_HOSTNAME=<node>, DESKTOP_TSNET_OWNER=<your Tailscale login>. Keep /config mounted so the tsnet state persists.",
+					Help: "Docker env: DESKTOP_TSNET_ENABLED=1, DESKTOP_TSNET_HOSTNAME, DESKTOP_TSNET_OWNER. Keep /config mounted.",
 					Show: isServerLocal,
 					Buttons: []settingButton{{
 						Label: "Copy Docker env",
@@ -338,19 +342,19 @@ func settingsSections(a *desktopApp) []settingSection {
 				{
 					ID: "tailscale-client-node", Title: "Client node", Label: "Client node name",
 					Kind: settingText, Signal: a.sfTSClient, Placeholder: "botler-desktop",
-					Help: "Node name shown in your tailnet. Keep it unique per computer.",
+					Help: "Client node name shown in your tailnet.",
 					Show: isClient,
 				},
 				{
 					ID: "tailscale-endpoint", Title: "Server endpoint", Label: "Server endpoint or connection link",
 					Kind: settingText, Signal: a.sfEndpoint, Placeholder: "botler-cj:8901",
-					Help: "MagicDNS host:port or a botler:// connection link. Raw IPs and URLs are not accepted.",
+					Help: "MagicDNS host:port or botler:// link.",
 					Show: isClient,
 				},
 				{
 					ID: "tailscale-client-test", Title: "Remote connection",
 					Kind: settingAction,
-					Help: "Tests the server endpoint through the embedded tsnet node and MagicDNS. The client must sign in with the same Tailscale account as the server Owner login.",
+					Help: "Tests the server endpoint via tsnet and MagicDNS. Sign in with the server Owner account.",
 					Show: isClient,
 					Buttons: []settingButton{
 						{Label: "Test connection", Primary: true, Action: func() { a.applyProfile(false); a.connect() }},
@@ -363,10 +367,11 @@ func settingsSections(a *desktopApp) []settingSection {
 					Info: func() string { return a.connectionInfo.Get() },
 				},
 				{
-					ID: "tailscale-login-link", Title: "Login link",
+					ID: "tailscale-login-link", Title: "Login link", Wide: true,
 					Kind: settingCustom,
 					Show: func() bool { return a.tailscaleURL.Get() != "" },
 					Custom: func() {
+						ui.Text("Login link").Style(settingRowTitleStyle)
 						ui.Text(a.tailscaleURL).Selectable().Style(s.Width(s.Fill), s.Padding(8), s.Radius(6),
 							s.Background(tokens.Surface), s.BorderWidth(1), s.BorderColor(tokens.Border))
 						ui.Row().Style(settingsActionRow).Children(func() {
@@ -410,12 +415,19 @@ func settingsSections(a *desktopApp) []settingSection {
 		{
 			Category: "agent",
 			Title:    "Local coding agent",
-			Detail:   "The agent runs in a native PTY tab on this computer. It is independent from Botler and Tailscale.",
+			Detail:   "The agent runs in a native PTY tab on this computer.",
 			Rows: []settingRow{
 				{
 					ID: "coding-agent", Title: "Command", Label: "Command",
 					Kind: settingText, Signal: a.sfCodingAgent, Placeholder: "codex",
-					Help: "The command is launched through the current user's login shell with DATA_ROOT and BOTLER_CONFIG_DIR in its environment. Closing the terminal tab ends the process.",
+					Help: "Launched in your login shell.",
+				},
+				{
+					ID: "coding-agent-note", Title: "",
+					Kind: settingInfo, Wide: true,
+					Info: func() string {
+						return "The command runs through your login shell with DATA_ROOT and BOTLER_CONFIG_DIR set. Closing the terminal tab ends the process."
+					},
 				},
 			},
 		},
@@ -440,23 +452,26 @@ func settingsSections(a *desktopApp) []settingSection {
 					},
 				},
 				{
-					ID: "providers", Title: "Providers",
+					ID: "providers", Title: "Providers", Wide: true,
 					Kind: settingCustom,
 					Show: func() bool { return a.sfBackend.Get().Version != "" },
 					Custom: func() {
-						ui.For(func() []desktopclient.ProviderInfo {
-							return a.sfBackend.Get().Providers
-						}, func(provider desktopclient.ProviderInfo) string {
-							return provider.ID
-						}, func(provider desktopclient.ProviderInfo) {
-							state := "No key"
-							if provider.HasAPIKey {
-								state = "Key configured"
-							}
-							ui.Row().Style(settingsListRow).Children(func() {
-								ui.Text(provider.ID).Style(rem(13), s.FontWeight(s.Medium), s.NoShrink(true))
-								ui.Text(fmt.Sprintf("%s · %s · %d model(s)", provider.API, state, len(provider.Models))).
-									Style(formHelpStyle, s.Grow(1), s.MinWidth(0))
+						ui.Text("Providers").Style(settingRowTitleStyle)
+						ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+							ui.For(func() []desktopclient.ProviderInfo {
+								return a.sfBackend.Get().Providers
+							}, func(provider desktopclient.ProviderInfo) string {
+								return provider.ID
+							}, func(provider desktopclient.ProviderInfo) {
+								state := "No key"
+								if provider.HasAPIKey {
+									state = "Key configured"
+								}
+								ui.Row().Style(settingsListRow).Children(func() {
+									ui.Text(provider.ID).Style(rem(13), s.FontWeight(s.Medium), s.NoShrink(true))
+									ui.Text(fmt.Sprintf("%s · %s · %d model(s)", provider.API, state, len(provider.Models))).
+										Style(formHelpStyle, s.Grow(1), s.MinWidth(0))
+								})
 							})
 						})
 					},

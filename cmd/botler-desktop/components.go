@@ -89,7 +89,7 @@ var (
 	// control on the right.
 	settingCardStyle = s.Of(s.Width(s.Fill), s.Background(tokens.Card), s.BorderWidth(1), s.BorderColor(tokens.CardBorder),
 		s.Radius(windowRadius), s.Overflow(s.Clip), s.Shadow(cardShadowSoft))
-	settingRowStyle            = s.Of(s.Width(s.Fill), s.MinHeight(52), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(16), s.Padding(0, 16), s.NoShrink(true))
+	settingRowStyle            = s.Of(s.Width(s.Fill), s.MinHeight(52), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(16), s.Padding(8, 16), s.NoShrink(true))
 	settingRowStackedStyle     = s.Of(s.Width(s.Fill), s.Direction(s.Vertical), s.Gap(10), s.Padding(12, 16), s.NoShrink(true))
 	settingRowTextStyle        = s.Of(s.Grow(1), s.MinWidth(0), s.Gap(2))
 	settingRowTitleStyle       = s.Of(rem(13), s.FontWeight(s.Medium), s.TextColor(tokens.Text))

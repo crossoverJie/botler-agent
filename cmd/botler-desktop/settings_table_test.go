@@ -32,7 +32,7 @@ func TestSettingsRowsHaveUniqueIDs(t *testing.T) {
 			seen[row.ID] = true
 		}
 	}
-	for _, want := range []string{"appearance-mode", "backend-role", "data-root", "coding-agent", "primary-model"} {
+	for _, want := range []string{"appearance-mode", "backend-role", "backend-role-note", "data-root", "coding-agent", "coding-agent-note", "primary-model"} {
 		if !seen[want] {
 			t.Errorf("settings table is missing row %q", want)
 		}
@@ -148,7 +148,7 @@ func TestSettingsRoleSpecificTailscalePages(t *testing.T) {
 	app.sfRole.Set(desktopclient.RoleClient)
 	app.settingsCategory.Set("backend")
 	tester.Frame()
-	if !tester.HasText("Pure client requires Tailscale. Configure the client node name and server endpoint under Tailscale, then test the connection there.") {
+	if !tester.HasText("Pure remote client. Tailscale is required; configure the client node and server endpoint under Tailscale.") {
 		t.Fatalf("pure client backend page missing role hint: %v", tester.Texts())
 	}
 	if _, ok := tester.AccessByRole(ui.RoleButton, "Open Tailscale settings"); !ok {
