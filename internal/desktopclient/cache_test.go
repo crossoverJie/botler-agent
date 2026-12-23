@@ -62,3 +62,15 @@ func TestCacheKeepsNewestTwoHundredAndSearchesLocally(t *testing.T) {
 		t.Fatalf("default cache path = %q, want %q", store.path, CachePath())
 	}
 }
+
+func TestCacheKeepsImageOnlyMessages(t *testing.T) {
+	cache := NewCacheStore(t.TempDir() + "/cache.json")
+	cache.Merge([]TimelineItem{
+		{ID: "img-user", CreatedAt: 1, Role: "user", Text: "", Images: []string{"cook/photos/a.png"}},
+		{ID: "reply", CreatedAt: 2, Role: "assistant", Text: "Saved"},
+	})
+	reloaded := NewCacheStore(cache.path).Recent()
+	if len(reloaded) != 2 || reloaded[0].ID != "img-user" || len(reloaded[0].Images) != 1 {
+		t.Fatalf("image-only message was dropped from cache: %+v", reloaded)
+	}
+}

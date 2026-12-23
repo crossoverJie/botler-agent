@@ -21,10 +21,12 @@ type TimelineItem struct {
 	CreatedAt int64  `json:"created_at"`
 	Role      string `json:"role"`
 	Text      string `json:"text"`
-	Source    string `json:"source,omitempty"`
-	Project   string `json:"project,omitempty"`
-	TaskID    string `json:"task_id,omitempty"`
-	Status    string `json:"status,omitempty"`
+	// Images are the DATA_ROOT-relative paths of images sent with the user's message.
+	Images  []string `json:"images,omitempty"`
+	Source  string   `json:"source,omitempty"`
+	Project string   `json:"project,omitempty"`
+	TaskID  string   `json:"task_id,omitempty"`
+	Status  string   `json:"status,omitempty"`
 }
 
 // TimelinePage is a chronological page (oldest first) plus an opaque cursor for older records.
@@ -78,24 +80,26 @@ func timelineItemsFromTurn(turn Turn, state *archiveState) []TimelineItem {
 	source := timelineSource(turn, state)
 	project := historyProject(turn)
 	items := make([]TimelineItem, 0, 2)
-	if turn.User != "" {
+	if turn.User != "" || len(turn.UserImages) > 0 {
 		items = append(items, TimelineItem{
 			ID:        turn.ID + "#user",
 			CreatedAt: turn.TS,
 			Role:      "user",
 			Text:      turn.User,
+			Images:    append([]string(nil), turn.UserImages...),
 			Source:    source,
 			Project:   project,
 			TaskID:    turn.TaskID,
 			Status:    turn.Status,
 		})
 	}
-	if turn.Assistant != "" {
+	if turn.Assistant != "" || len(turn.AssistantImages) > 0 {
 		items = append(items, TimelineItem{
 			ID:        turn.ID + "#assistant",
 			CreatedAt: turn.TS + 1,
 			Role:      "assistant",
 			Text:      turn.Assistant,
+			Images:    append([]string(nil), turn.AssistantImages...),
 			Source:    source,
 			Project:   project,
 			TaskID:    turn.TaskID,

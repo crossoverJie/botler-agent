@@ -11,6 +11,13 @@ import (
 // without a bundle: mygo applies it to the Dock (macOS), to the taskbar and
 // title bar of every window (Windows) and to the windows (Linux).
 //
+// macOS alone gets the variant laid out on its icon grid (an 820-point tile
+// centered in a 1024-point canvas); the other platforms keep the full-bleed
+// square artwork.
+//
+//go:embed assets/macos/botler-agent-icon-512.png
+var appIconMac512 []byte
+
 //go:embed assets/botler-agent-icon-512.png
 var appIcon512 []byte
 
@@ -18,12 +25,18 @@ var appIcon512 []byte
 var appIcon256 []byte
 
 // appIconPNG returns the embedded icon for the current platform: Windows
-// icons top out at 256 pixels, every other platform takes the larger one.
+// icons top out at 256 pixels, macOS takes the icon-grid rendition so Dock
+// and Cmd-Tab show the same silhouette and margin as other Mac apps, and
+// Linux takes the full-bleed 512 pixel icon.
 func appIconPNG() []byte {
-	if runtime.GOOS == "windows" {
+	switch runtime.GOOS {
+	case "windows":
 		return appIcon256
+	case "darwin":
+		return appIconMac512
+	default:
+		return appIcon512
 	}
-	return appIcon512
 }
 
 // applyAppIcon gives the running app the icon at run time.

@@ -12,6 +12,7 @@ import (
 	"github.com/crossoverJie/botler-agent/internal/desktopclient"
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 )
@@ -26,23 +27,17 @@ var chatMarkdownOptions = markdown.Options{
 }
 
 var (
-	chatRowStyle    = s.Of(s.Width(s.Fill), s.Padding(8, 18))
-	chatColumnStyle = s.Of(s.Width(s.Fill), s.MaxWidth(840), s.Gap(6))
-	userCardStyle   = s.Of(s.Padding(10, 14), s.Radius(12), s.MaxWidth(680), s.Background(s.Palette.Surface),
-		s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Shadow(cardShadow))
-	assistantCardStyle = s.Of(s.Width(s.Fill), s.Gap(5))
-	dateSeparatorStyle = s.Of(s.Width(s.Fill), s.Justify(s.Center), s.Padding(8, 0))
-
 	composerOuterStyle = s.Of(s.Width(s.Fill), s.Align(s.Center), s.Padding(12, 18), s.NoShrink(true))
 	composerCardStyle  = s.Of(s.Width(s.Fill), s.MaxWidth(840), s.Gap(8), s.Padding(10, 12), s.Radius(12),
-		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Shadow(cardShadow),
+		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 		s.NoShrink(true), s.FocusWithin(s.BorderColor(s.Palette.Accent)))
 	composerInputStyle = s.Of(s.Width(s.Fill), s.MinWidth(0), s.MinHeight(0), s.MaxHeight(160),
 		s.Background(s.Transparent), s.BorderWidth(0), s.Padding(4, 6), s.Radius(8))
 	composerToolbarStyle = s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.NoShrink(true))
-	composerHintStyle    = s.Of(s.FontSize(11), s.TextColor(textFaint), s.SingleLine(true))
+	composerHintStyle    = s.Of(rem(11), s.TextColor(textFaint), s.SingleLine(true))
 	attachmentStyle      = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Padding(4, 6), s.Radius(10),
 		s.Background(s.Palette.SurfaceHover), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+	chatImagesStyle = s.Of(s.Direction(s.Horizontal), s.Wrap(true), s.Gap(6))
 )
 
 func (a *desktopApp) chatView() {
@@ -51,7 +46,7 @@ func (a *desktopApp) chatView() {
 			a.cancelActive()
 		}
 	})
-	ui.Column().Style(pageColumn).Children(func() {
+	ui.Column().Key("page:chat").Style(pageColumn, motionPage, pageEnter, pageExit).Children(func() {
 		ui.Show(func() bool { return a.chatError.Get() != "" }, func() {
 			banner(a.chatError, "Dismiss", func() { a.chatError.Set("") })
 		})
@@ -66,13 +61,25 @@ func (a *desktopApp) chatView() {
 			}, func() {
 				ui.Show(a.timelineHasMore, func() {
 					ui.Row().Style(loadOlderBar, s.NoShrink(true)).Children(func() {
-						ui.Button("Load older messages").OnClick(a.loadOlderTimeline)
+						ui.Button(func() string {
+							if a.timelineLoading.Get() {
+								return "Loading older messages…"
+							}
+							return "Load older messages"
+						}).Disabled(a.timelineLoading).OnClick(a.loadOlderTimeline)
 					})
 				})
+				mount := a.timelineMount + 1
+				a.timelineMount = mount
+				a.timelineTopRow = 0
+				a.dayRailView(mount)
 				a.chatList = ui.List(a.messages, func(m *chatMessage) string { return m.id }, a.messageRow).
 					RowStyle(s.Padding(0)).
+					RowLabel(messageLabel).
 					Style(s.Grow(1), s.MinHeight(0)).
 					Label("Conversation")
+				a.jumpLatestView(mount)
+				ui.AfterFrame(func() { a.updateTimelineContext(mount) })
 				log.Printf("[desktop] chat list mounted: messages=%d hasMore=%v scrollLatest=%v",
 					len(a.messages.Peek()), a.timelineHasMore.Peek(), a.scrollLatestOnce)
 				if a.scrollLatestOnce {
@@ -97,71 +104,138 @@ func (a *desktopApp) chatEmptyState() {
 		ui.Show(func() bool {
 			return a.isOnline() && !a.archiveEnabled.Get()
 		}, func() {
-			emptyStateView(icons.chat, "Conversation archive is off",
+			emptyStateMark(brandBitmap(64), "Conversation archive is off",
 				"Set CONVERSATION_ARCHIVE_ENABLED=1 on the backend to persist Telegram, WeChat, and desktop turns.", "", nil)
 		}, func() {
-			emptyStateView(icons.chat, "No conversation history yet",
+			emptyStateMark(brandBitmap(64), "No conversation history yet",
 				"Messages from every personal channel will appear here in one timeline.", "", nil)
 		})
 	})
 }
 
-func (a *desktopApp) messageRow(message *chatMessage, row ui.ListRow) {
-	label := dayLabel(message.createdAt)
-	ui.Row().Style(chatRowStyle, s.Justify(s.Center)).Children(func() {
-		ui.Column().Style(chatColumnStyle).Children(func() {
-			if label != "" {
-				ui.Show(func() bool {
-					messages := a.messages.Peek()
-					index := row.Index()
-					if index < 0 || index >= len(messages) {
-						return false
-					}
-					return index == 0 || dayLabel(messages[index-1].createdAt) != label
-				}, func() {
-					ui.Row().Style(dateSeparatorStyle).Children(func() {
-						ui.Text(label).Style(smallFaintStyle)
-					})
-				})
-			}
-			if message.role == "user" {
-				a.userMessageView(message)
-				return
-			}
-			a.assistantMessageView(message)
-		})
-	})
-}
-
 func (a *desktopApp) userMessageView(message *chatMessage) {
-	ui.Row().Style(s.Width(s.Fill), s.Justify(s.End)).Children(func() {
-		ui.Column().Style(s.Gap(4), s.Align(s.End), s.MaxWidth(680)).Children(func() {
-			if meta := messageMeta(message); meta != "" {
-				ui.Text(meta).Style(smallFaintStyle)
-			}
-			ui.Text(message.text).Selectable().Style(userCardStyle)
+	hasImages := func() bool {
+		return message.bitmaps != nil && len(message.bitmaps.Get()) > 0
+	}
+	ui.Show(hasImages, func() {
+		ui.Column().Style(userCardStyle).Children(func() {
+			ui.Show(func() bool { return strings.TrimSpace(message.text.Get()) != "" }, func() {
+				ui.Text(message.text).Selectable()
+			})
+			a.messageImagesView(message)
+		})
+	}, func() {
+		ui.Text(message.text).Selectable().Style(userCardStyle)
+	})
+}
+
+// messageImagesView shows the images of a message once they are loaded.
+func (a *desktopApp) messageImagesView(message *chatMessage) {
+	if message.bitmaps == nil {
+		return
+	}
+	ui.Show(func() bool { return len(message.bitmaps.Get()) > 0 }, func() {
+		ui.Row().Style(chatImagesStyle).Children(func() {
+			ui.For(message.bitmaps, func(img chatImage) string { return img.key }, func(img chatImage) {
+				ui.Image(img.bitmap).Label(chatImageLabel(img)).Role(ui.RoleButton).
+					Tooltip("Click to enlarge").
+					OnClick(func() { a.openImagePreview(img) }).
+					Style(chatImageStyle(img.bitmap))
+			})
 		})
 	})
 }
 
-func (a *desktopApp) assistantMessageView(message *chatMessage) {
-	meta := messageMeta(message)
-	ui.Column().Style(assistantCardStyle).Children(func() {
-		ui.Show(func() bool { return meta != "" || assistantStatus(message) != "" }, func() {
+const messageImageMaxSide = 1280
+
+// openImagePreview shows an image of a message enlarged in the lightbox.
+func (a *desktopApp) openImagePreview(img chatImage) {
+	preview := img
+	a.previewImage.Set(&preview)
+	a.previewing.Set(true)
+}
+
+// previewImageSize fits a bitmap inside the window with room for the
+// dialog's header and padding.
+func previewImageSize(bitmap *ui.Bitmap, size ui.Size) (float32, float32) {
+	w, h := ui.ImageSize(bitmap)
+	if w <= 0 || h <= 0 {
+		return 0, 0
+	}
+	maxW := max(size.Width-120, 240)
+	maxH := max(size.Height-180, 180)
+	scale := min(maxW/w, maxH/h, 1)
+	return w * scale, h * scale
+}
+
+// imagePreviewView shows the clicked message image enlarged in a modal
+// dialog; Escape, the Close button or a click outside closes it.
+func (a *desktopApp) imagePreviewView() {
+	c := ui.Current()
+	ui.DialogBase(a.previewing, func(backdrop, panel ui.Element) {
+		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.72)), s.Padding(24))
+		img := a.previewImage.Peek()
+		if img == nil {
+			return
+		}
+		panel.Style(s.Padding(12), s.Gap(10), s.Radius(12), s.Align(s.Center),
+			s.BorderWidth(1), s.BorderColor(tokens.PanelBorder),
+			s.Shadow(shadowDialog), motionDialog, dialogEnter, dialogExit)
+		surface(panel, tokens.Sheet)
+		ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(10)).Children(func() {
+			ui.Text(chatImageLabel(*img)).Style(smallMutedStyle, s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+			ui.Text("Esc to close").Style(smallFaintStyle)
+			iconButton(icons.close, "Close", func() { a.previewing.Set(false) })
+		})
+		size := c.Size()
+		ui.Image(img.bitmap).Fit(ui.Contain).Label("Enlarged " + chatImageLabel(*img)).
+			Style(s.Dynamic(func() s.Attr {
+				w, h := previewImageSize(img.bitmap, size.Get())
+				return s.Of(s.Width(w), s.Height(h), s.Radius(8))
+			}))
+	})
+}
+
+// chatImageLabel names a message image for assistive technology.
+func chatImageLabel(img chatImage) string {
+	if strings.HasPrefix(img.key, "paste:") {
+		return "Pasted image"
+	}
+	key := img.key
+	if strings.HasPrefix(strings.ToLower(key), "https://") {
+		if cut := strings.IndexAny(key, "?#"); cut >= 0 {
+			key = key[:cut]
+		}
+	}
+	return filepath.Base(key)
+}
+
+// chatImageStyle sizes a message image to fit the message card without
+// stretching it.
+func chatImageStyle(bitmap *ui.Bitmap) s.Attr {
+	const maxW, maxH = float32(360), float32(240)
+	w, h := ui.ImageSize(bitmap)
+	if w <= 0 || h <= 0 {
+		return s.Of(s.MaxWidth(maxW), s.MaxHeight(maxH), s.Radius(8))
+	}
+	scale := min(maxW/w, maxH/h, 1)
+	return s.Of(s.Width(w*scale), s.Height(h*scale), s.Radius(8),
+		s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+}
+
+func (a *desktopApp) assistantMessageView(message *chatMessage, row ui.ListRow) {
+	ui.Column().Style(assistantColumnStyle).Children(func() {
+		a.assistantIdentityView(message, row)
+		ui.Show(func() bool { return assistantStatus(message) != "" }, func() {
 			ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6)).Children(func() {
-				if meta != "" {
-					ui.Text(meta).Style(smallFaintStyle)
-				}
-				ui.Show(func() bool { return assistantStatus(message) != "" }, func() {
-					ui.Text(func() string { return assistantStatus(message) }).Style(s.Dynamic(func() s.Attr {
-						color := s.Palette.TextMuted
-						raw := messageStatus(message)
-						if raw == "failed" || raw == "cancelled" {
-							color = s.Palette.Danger
-						}
-						return s.Of(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(color))
-					}))
-				})
+				ui.Text(func() string { return assistantStatus(message) }).Style(s.Dynamic(func() s.Attr {
+					color := s.Palette.TextMuted
+					raw := messageStatus(message)
+					if raw == "failed" || raw == "cancelled" {
+						color = s.Palette.Danger
+					}
+					return s.Of(rem(11), s.FontWeight(s.Medium), s.TextColor(color))
+				}))
 			})
 		})
 		ui.Show(func() bool {
@@ -171,26 +245,17 @@ func (a *desktopApp) assistantMessageView(message *chatMessage) {
 			ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6)).Children(func() {
 				ui.Box().Style(s.Width(6), s.Height(6), s.Radius(999), s.Background(s.Palette.TextMuted)).
 					Style(ui.LiveOpacity(func() float32 { return 0.35 + 0.65*pulse.Get() }))
-				ui.Text("Thinking…").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+				ui.Text("Thinking…").Style(rem(12), s.TextColor(s.Palette.TextMuted))
 			})
 		})
 		md := markdown.Stream(message.text, message.done, &chatMarkdownOptions)
-		_ = md
+		if message.revealed != nil {
+			ui.Watch(func() bool { return md.Revealed().Get() }, func(revealed, _ bool) {
+				message.revealed.Set(revealed)
+			})
+		}
+		a.messageImagesView(message)
 	})
-}
-
-func messageMeta(message *chatMessage) string {
-	parts := make([]string, 0, 3)
-	if message.source != "" {
-		parts = append(parts, message.source)
-	}
-	if message.project != "" {
-		parts = append(parts, message.project)
-	}
-	if message.createdAt > 0 {
-		parts = append(parts, time.UnixMilli(message.createdAt).Local().Format("15:04"))
-	}
-	return strings.Join(parts, " · ")
 }
 
 func messageStatus(message *chatMessage) string {
@@ -201,28 +266,16 @@ func messageStatus(message *chatMessage) string {
 }
 
 func assistantStatus(message *chatMessage) string {
-	switch raw := messageStatus(message); raw {
-	case "", "completed", "ok":
-		return ""
-	case "failed":
+	switch messageStatus(message) {
+	case "failed", "error":
 		return "Failed"
+	case "validation-failed":
+		return "Validation failed"
 	case "cancelled":
 		return "Cancelled"
 	default:
-		return raw
-	}
-}
-
-func dayLabel(ms int64) string {
-	if ms == 0 {
 		return ""
 	}
-	t := time.UnixMilli(ms).Local()
-	now := time.Now()
-	if t.Year() == now.Year() && t.YearDay() == now.YearDay() {
-		return "Today"
-	}
-	return t.Format("Monday, Jan 2, 2006")
 }
 
 func (a *desktopApp) composerView() {
@@ -236,7 +289,7 @@ func (a *desktopApp) composerView() {
 								ui.Image(item.thumb).Style(s.Width(32), s.Height(32), s.Radius(6))
 							}
 							ui.Column().Style(s.Gap(1), s.MaxWidth(160)).Children(func() {
-								ui.Text(item.name).Style(s.FontSize(12), s.SingleLine(true))
+								ui.Text(item.name).Style(rem(12), s.SingleLine(true))
 								ui.Text(item.mimeType).Style(smallFaintStyle).Style(s.SingleLine(true))
 							})
 							iconButton(icons.close, "Remove "+item.name, func() { a.removeAttachment(item.path) }).
@@ -268,22 +321,27 @@ func (a *desktopApp) composerView() {
 				}).
 				OnSubmit(a.sendChat)
 			area.Label("Message Botler")
+			area.OnFocus(func(focused bool) { a.composerFocused.Set(focused) })
 			area.Style(composerInputStyle)
+			area.OnPaste(a.onComposerPaste)
 			area.FocusRing(false)
 			area.Disabled(func() bool { return !a.isOnline() || a.streaming.Get() || a.sending.Get() })
 			ui.Row().Style(composerToolbarStyle).Children(func() {
 				iconButton(icons.paperclip, "Attach images", a.pickImages).Disabled(func() bool {
 					return !a.isOnline() || a.streaming.Get() || a.sending.Get()
 				})
-				chip(func() string {
-					health := a.health.Get()
-					if health.Model == "" {
-						return "No model connected"
-					}
-					return health.Provider + "/" + health.Model
+				ui.Show(func() bool { return a.modelLabel() != "" }, func() {
+					chip(a.modelLabel)
+				})
+				ui.Show(func() bool { return a.streaming.Get() && a.modelLabel() == "" }, func() {
+					chip("No model connected")
 				})
 				ui.Spacer()
-				ui.Text("Enter send · Shift+Enter newline · Esc stop").Style(composerHintStyle)
+				ui.Show(func() bool {
+					return a.composerFocused.Get() && strings.TrimSpace(a.draft.Get()) == "" && !a.streaming.Get()
+				}, func() {
+					ui.Text("Enter send · Shift+Enter newline · Esc stop").Style(composerHintStyle)
+				})
 				ui.Show(a.streaming, func() {
 					label := func() string {
 						if a.cancelRequested.Get() {
@@ -333,24 +391,12 @@ func (a *desktopApp) pickImages() {
 		added := make([]chatAttachment, 0, len(paths))
 		for _, path := range paths {
 			data, err := os.ReadFile(path)
-			if err != nil || len(data) == 0 || len(data) > 8<<20 {
+			if err != nil {
 				continue
 			}
-			mimeType := http.DetectContentType(data)
-			if !strings.HasPrefix(mimeType, "image/") {
-				continue
+			if item := newChatAttachment(path, filepath.Base(path), data); item != nil {
+				added = append(added, *item)
 			}
-			var thumb *ui.Bitmap
-			if bitmap, err := ui.DecodeBitmapScaled(data, 96); err == nil {
-				thumb = bitmap
-			}
-			added = append(added, chatAttachment{
-				path:     path,
-				name:     filepath.Base(path),
-				mimeType: mimeType,
-				data:     data,
-				thumb:    thumb,
-			})
 		}
 		a.win.Update(func() {
 			if len(added) > 0 {
@@ -360,6 +406,95 @@ func (a *desktopApp) pickImages() {
 			}
 		})
 	}()
+}
+
+const maxAttachmentBytes = 8 << 20
+
+// newChatAttachment builds an image attachment from raw bytes, or nil when
+// the bytes are empty, too large or not an image.
+func newChatAttachment(key, name string, data []byte) *chatAttachment {
+	if len(data) == 0 || len(data) > maxAttachmentBytes {
+		return nil
+	}
+	mimeType := http.DetectContentType(data)
+	if !strings.HasPrefix(mimeType, "image/") {
+		return nil
+	}
+	var thumb *ui.Bitmap
+	if bitmap, err := ui.DecodeBitmapScaled(data, 96); err == nil {
+		thumb = bitmap
+	}
+	return &chatAttachment{
+		path:     key,
+		name:     name,
+		mimeType: mimeType,
+		data:     data,
+		thumb:    thumb,
+	}
+}
+
+// localChatImages builds the images a just-sent user message shows before
+// the backend timeline comes back.
+func localChatImages(attachments []chatAttachment) []chatImage {
+	out := make([]chatImage, 0, len(attachments))
+	for _, item := range attachments {
+		bitmap := item.thumb
+		if decoded, err := ui.DecodeBitmapScaled(item.data, messageImageMaxSide); err == nil {
+			bitmap = decoded
+		}
+		if bitmap == nil {
+			continue
+		}
+		out = append(out, chatImage{key: item.path, bitmap: bitmap})
+	}
+	return out
+}
+
+var clipboardImageExts = map[string]bool{
+	".png": true, ".jpg": true, ".jpeg": true, ".gif": true,
+	".webp": true, ".bmp": true, ".tif": true, ".tiff": true,
+}
+
+// onComposerPaste attaches images pasted from the clipboard: a picture
+// copied as such (a screenshot) or image files copied in the file manager.
+// Text on the clipboard pastes as usual.
+func (a *desktopApp) onComposerPaste(text string) bool {
+	if text != "" {
+		return false
+	}
+	data := ui.Current().Clipboard().Data(transfer.PNG, transfer.FileList, transfer.URIList)
+	var added []chatAttachment
+	// An image copied from an app such as WeChat offers both its pixels (PNG)
+	// and a file URL to a temporary copy. Take the pixels alone, or the one
+	// paste becomes two attachments.
+	if png, err := data.Read(transfer.PNG); err == nil {
+		if item := newChatAttachment(fmt.Sprintf("paste:%d", time.Now().UnixNano()), "Pasted image.png", png); item != nil {
+			added = append(added, *item)
+		}
+	}
+	if len(added) == 0 {
+		if paths, err := data.Files(); err == nil {
+			for _, path := range paths {
+				if !clipboardImageExts[strings.ToLower(filepath.Ext(path))] {
+					continue
+				}
+				raw, err := os.ReadFile(path)
+				if err != nil {
+					continue
+				}
+				if item := newChatAttachment(path, filepath.Base(path), raw); item != nil {
+					added = append(added, *item)
+				}
+			}
+		}
+	}
+	if len(added) == 0 {
+		return false
+	}
+	a.attachments.Update(func(items []chatAttachment) []chatAttachment {
+		return append(items, added...)
+	})
+	return true
 }
 
 func (a *desktopApp) removeAttachment(path string) {
@@ -397,6 +532,7 @@ func (a *desktopApp) sendChat() {
 	}
 	a.sending.Set(true)
 	go func() {
+		localImages := localChatImages(attachments)
 		taskID, err := client.Submit(a.rootCtx, text, "", images)
 		a.win.Update(func() {
 			a.sending.Set(false)
@@ -416,6 +552,7 @@ func (a *desktopApp) sendChat() {
 				taskID:    taskID,
 				text:      ui.NewSignal(text),
 				done:      ui.NewSignal(true),
+				bitmaps:   valueSignal(localImages),
 			}
 			assistant := &chatMessage{
 				id:        "local:" + taskID + ":assistant",
@@ -426,6 +563,8 @@ func (a *desktopApp) sendChat() {
 				text:      ui.NewSignal(""),
 				done:      ui.NewSignal(false),
 				status:    ui.NewSignal(""),
+				revealed:  ui.NewSignal(false),
+				bitmaps:   valueSignal([]chatImage{}),
 			}
 			a.draft.Set("")
 			a.attachments.Set([]chatAttachment{})
@@ -519,12 +658,12 @@ func (a *desktopApp) finishTask(snapshot desktopclient.TaskSnapshot, assistant *
 		return
 	}
 	if snapshot.Status == "completed" {
-		text := snapshot.Text
-		if len(snapshot.Images) > 0 && text == "" {
-			text = strings.Join(snapshot.Images, "\n")
-		}
-		assistant.text.Set(text)
+		assistant.text.Set(snapshot.Text)
 		assistant.status.Set(snapshot.Result)
+		if len(snapshot.Images) > 0 {
+			assistant.images = append([]string(nil), snapshot.Images...)
+			a.loadTimelineImages(assistant)
+		}
 	} else if snapshot.Reason == "cancelled" {
 		assistant.text.Set(snapshot.Partial)
 		assistant.status.Set("cancelled")

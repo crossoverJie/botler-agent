@@ -21,10 +21,9 @@ func TestMainWindowRendersAllNativePages(t *testing.T) {
 		t.Fatalf("chat shell did not render: %v", tester.Texts())
 	}
 	checks := map[string]string{
-		"schedules": "Schedules",
-		"search":    "Keyword and date range only",
-		"data":      "No botler-home projects found",
-		"activity":  "Connect to a backend to inspect task activity.",
+		"search":   "Keyword and date range only",
+		"data":     "No botler-home projects found",
+		"activity": "Connect to a backend to inspect task activity.",
 	}
 	for page, want := range checks {
 		app.nav.Set(page)

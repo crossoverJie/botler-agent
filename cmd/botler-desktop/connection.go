@@ -14,6 +14,7 @@ import (
 	"github.com/crossoverJie/botler-agent/internal/desktopclient"
 	"github.com/crossoverJie/botler-agent/internal/desktophelper"
 	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 func (a *desktopApp) helperBinary() (string, error) {
@@ -34,11 +35,11 @@ func (a *desktopApp) helperBinary() (string, error) {
 }
 
 func (a *desktopApp) startBackend() {
-	a.settingsStatus.Set("Starting local backend…")
+	a.setSettingsStatus("Starting local backend…")
 	binary, err := a.helperBinary()
 	if err != nil {
 		message := "Start failed: " + err.Error()
-		a.settingsStatus.Set(message)
+		a.setSettingsStatus(message)
 		a.disconnect(message)
 		return
 	}
@@ -55,11 +56,11 @@ func (a *desktopApp) startBackend() {
 		a.win.Update(func() {
 			if err != nil {
 				message := "Start failed: " + err.Error()
-				a.settingsStatus.Set(message)
+				a.setSettingsStatus(message)
 				a.disconnect(message)
 				return
 			}
-			a.settingsStatus.Set("Backend running")
+			a.setSettingsStatus("Backend running")
 			if status.Info != nil && status.Info.TSNetAuthURL != "" {
 				a.tailscaleURL.Set(status.Info.TSNetAuthURL)
 			}
@@ -75,7 +76,7 @@ func (a *desktopApp) restartBackend() {
 	if a.profile.BackendRole != desktopclient.BackendRoleApp {
 		return
 	}
-	a.settingsStatus.Set("Restarting local backend…")
+	a.setSettingsStatus("Restarting local backend…")
 	profile := a.profile
 	go func() {
 		ctx, cancel := context.WithTimeout(a.rootCtx, 15*time.Second)
@@ -84,7 +85,7 @@ func (a *desktopApp) restartBackend() {
 		a.win.Update(func() {
 			if err != nil {
 				message := "Restart failed: " + err.Error()
-				a.settingsStatus.Set(message)
+				a.setSettingsStatus(message)
 				a.disconnect(message)
 				return
 			}
@@ -94,16 +95,16 @@ func (a *desktopApp) restartBackend() {
 }
 
 func (a *desktopApp) stopBackend() {
-	a.settingsStatus.Set("Stopping local backend…")
+	a.setSettingsStatus("Stopping local backend…")
 	profile := a.profile
 	go func() {
 		_, err := desktophelper.StopAt(a.rootCtx, profile.RuntimeFile)
 		a.win.Update(func() {
 			if err != nil {
-				a.settingsStatus.Set("Stop failed: " + err.Error())
+				a.setSettingsStatus("Stop failed: " + err.Error())
 				return
 			}
-			a.settingsStatus.Set("Backend stopped")
+			a.setSettingsStatus("Backend stopped")
 			a.disconnect("Stopped")
 		})
 	}()
@@ -127,18 +128,18 @@ func (a *desktopApp) watchHelperRuntime(profile desktopclient.Profile) {
 			a.win.Update(func() {
 				a.tailscaleURL.Set(lastURL)
 				if lastErr != "" {
-					a.settingsStatus.Set("Tailscale: " + lastErr)
+					a.setSettingsStatus("Tailscale: " + lastErr)
 				} else if lastURL != "" {
-					a.settingsStatus.Set("Tailscale login required")
+					a.setSettingsStatus("Tailscale login required")
 				} else {
-					a.settingsStatus.Set("Tailscale connected")
+					a.setSettingsStatus("Tailscale connected")
 				}
 			})
 		}
 		if info.TSNetIP != "" && info.TSNetLastError == "" {
 			a.win.Update(func() {
 				a.tailscaleURL.Set("")
-				a.settingsStatus.Set("Tailscale connected · " + info.TSNetIP)
+				a.setSettingsStatus("Tailscale connected · " + info.TSNetIP)
 			})
 			return
 		}
@@ -160,7 +161,7 @@ func (a *desktopApp) connect() {
 	a.connecting = true
 	a.conn.Set("Connecting")
 	a.connDetail.Set("Contacting backend")
-	a.settingsStatus.Set("Connecting…")
+	a.setSettingsStatus("Connecting…")
 	profile := a.profile
 
 	go func() {
@@ -180,7 +181,7 @@ func (a *desktopApp) connect() {
 					}
 					a.tailscaleURL.Set(loginURL)
 					a.connDetail.Set("Waiting for Tailscale login")
-					a.settingsStatus.Set("Open the Tailscale login link")
+					a.setSettingsStatus("Open the Tailscale login link")
 				})
 			})
 			if err == nil {
@@ -209,7 +210,7 @@ func (a *desktopApp) connect() {
 				if remote != nil {
 					remote.Close()
 				}
-				a.settingsStatus.Set("Connection failed: " + err.Error())
+				a.setSettingsStatus("Connection failed: " + err.Error())
 				a.markOffline(err)
 				return
 			}
@@ -229,7 +230,7 @@ func (a *desktopApp) connect() {
 			a.archiveEnabled.Set(health.ArchiveEnabled)
 			a.historyEnabled.Set(health.HistorySearchEnabled)
 			a.tailscaleURL.Set("")
-			a.settingsStatus.Set("Connected")
+			a.setSettingsStatus("Connected")
 			a.chatError.Set("")
 			a.watchConnection(client, seq)
 			a.afterConnected()
@@ -267,7 +268,6 @@ func (a *desktopApp) watchConnection(client *desktopclient.Client, seq int) {
 
 func (a *desktopApp) afterConnected() {
 	a.refreshTimeline()
-	a.loadSchedulesAsync()
 	a.loadActivityAsync()
 	a.loadSettingsAsync()
 	a.loadSystemPromptAsync()
@@ -336,20 +336,31 @@ func (a *desktopApp) cacheLatestTimeline() {
 	}()
 }
 
+// loadOlderTimeline asks the backend for the page of messages before the
+// oldest one loaded. It says while the page is on its way, so that the
+// reader is not asked for it again. The answer is posted to the view
+// that asked for it, which may be gone by then: what is posted to a
+// window that is closed is dropped.
 func (a *desktopApp) loadOlderTimeline() {
 	client := a.client
 	cursor := a.timelineCursor.Peek()
-	if client == nil || cursor == "" {
+	if client == nil || cursor == "" || a.timelineLoading.Peek() {
 		return
 	}
+	c := ui.Current()
+	a.timelineLoading.Set(true)
 	go func() {
 		page, err := client.Timeline(a.rootCtx, cursor, 100)
 		if err != nil {
-			a.win.Update(func() { a.chatError.Set("Could not load older messages: " + err.Error()) })
+			c.Post(func() {
+				a.timelineLoading.Set(false)
+				a.chatError.Set("Could not load older messages: " + err.Error())
+			})
 			return
 		}
 		a.cache.Merge(page.Items)
-		a.win.Update(func() {
+		c.Post(func() {
+			a.timelineLoading.Set(false)
 			a.applyOlderTimeline(page)
 		})
 	}()
@@ -367,13 +378,17 @@ func (a *desktopApp) applyOlderTimeline(page desktopclient.TimelineResponse) {
 		}
 	}
 	seen := map[string]bool{}
+	added := make([]*chatMessage, 0, len(page.Items))
 	merged := make([]*chatMessage, 0, len(page.Items)+len(a.messages.Peek()))
 	for _, item := range page.Items {
 		if !seen[item.ID] {
 			seen[item.ID] = true
-			merged = append(merged, newChatMessage(item))
+			message := newChatMessage(item)
+			added = append(added, message)
+			merged = append(merged, message)
 		}
 	}
+	a.loadTimelineImages(added...)
 	for _, message := range a.messages.Peek() {
 		if !seen[message.id] {
 			seen[message.id] = true

@@ -52,7 +52,7 @@ func (c *CacheStore) loadLocked() {
 func normalizeCached(items []TimelineItem) []TimelineItem {
 	byID := make(map[string]TimelineItem, len(items))
 	for _, item := range items {
-		if item.ID == "" || item.Text == "" {
+		if item.ID == "" || (item.Text == "" && len(item.Images) == 0) {
 			continue
 		}
 		byID[item.ID] = item
@@ -111,7 +111,7 @@ func (c *CacheStore) Merge(items []TimelineItem) []TimelineItem {
 	combined := make([]TimelineItem, 0, len(c.messages)+len(items))
 	combined = append(combined, c.messages...)
 	for _, item := range items {
-		if item.Text != "" {
+		if item.Text != "" || len(item.Images) > 0 {
 			combined = append(combined, item)
 		}
 	}

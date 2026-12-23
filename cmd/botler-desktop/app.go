@@ -13,11 +13,15 @@ import (
 	"github.com/crossoverJie/botler-agent/internal/control"
 	"github.com/crossoverJie/botler-agent/internal/desktopclient"
 	"github.com/crossoverJie/botler-agent/internal/logs"
-	"github.com/crossoverJie/botler-agent/internal/scheduler"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/command"
 )
+
+type chatImage struct {
+	key    string
+	bitmap *ui.Bitmap
+}
 
 type chatMessage struct {
 	id        string
@@ -29,6 +33,15 @@ type chatMessage struct {
 	status    *ui.Signal[string]
 	text      *ui.Signal[string]
 	done      *ui.Signal[bool]
+	// images are the DATA_ROOT-relative paths of the user's images from the
+	// timeline; bitmaps holds what the row shows: the local echo's attachments
+	// or the timeline images loaded from the backend.
+	images  []string
+	bitmaps *ui.Signal[[]chatImage]
+	// revealed is true once the reply's Markdown shows all of its text,
+	// done fading in; the copy button waits for it so that it neither
+	// lands in the middle of the words nor moves them as they come.
+	revealed *ui.Signal[bool]
 }
 
 func newChatMessage(item desktopclient.TimelineItem) *chatMessage {
@@ -42,6 +55,9 @@ func newChatMessage(item desktopclient.TimelineItem) *chatMessage {
 		status:    ui.NewSignal(item.Status),
 		text:      ui.NewSignal(item.Text),
 		done:      ui.NewSignal(true),
+		revealed:  ui.NewSignal(false),
+		images:    append([]string(nil), item.Images...),
+		bitmaps:   valueSignal([]chatImage{}),
 	}
 }
 
@@ -72,6 +88,9 @@ type desktopApp struct {
 
 	win         *mygo.Window
 	settingsWin *mygo.Window
+	// uiPost runs background updates on the UI loop; tests replace it
+	// to receive them without a window.
+	uiPost      func(func())
 	remote      *desktopclient.RemoteConnector
 	client      *desktopclient.Client
 	connecting  bool
@@ -86,11 +105,16 @@ type desktopApp struct {
 	historyEnabled *ui.Signal[bool]
 	nav            *ui.Signal[string]
 	pal            *command.State
+	paletteSel     *ui.Signal[string]
+	paletteList    *ui.ListElement[paletteEntry, string]
+	paletteMRU     []string
 
 	messages         *ui.Signal[[]*chatMessage]
 	timelineCursor   *ui.Signal[string]
 	timelineHasMore  *ui.Signal[bool]
+	timelineLoading  *ui.Signal[bool]
 	draft            *ui.Signal[string]
+	composerFocused  *ui.Signal[bool]
 	attachments      *ui.Signal[[]chatAttachment]
 	sending          *ui.Signal[bool]
 	streaming        *ui.Signal[bool]
@@ -100,6 +124,29 @@ type desktopApp struct {
 	chatList         *ui.ListElement[*chatMessage, string]
 	pending          map[string]*chatMessage
 	scrollLatestOnce bool
+	// previewing shows previewImage in a lightbox dialog.
+	previewing   *ui.Signal[bool]
+	previewImage *ui.Signal[*chatImage]
+
+	// timelineView is what the timeline showed in its last frame, for the
+	// strip naming the day in view and the button back to the latest
+	// message; copiedMessageID is the message just copied.
+	timelineView    *ui.Signal[timelineView]
+	copiedMessageID *ui.Signal[string]
+	// dayDividers are the day dividers the messages made, by the message
+	// they stand above, so that the strip naming the day in view knows
+	// whether the divider itself shows it.
+	dayDividers map[string]ui.Element
+	// timelineMount counts the lists the chat has made, telling the view
+	// of the list in place from one left by a list gone. timelineTopRow
+	// is the row the view showed last, so that arriving at the top is
+	// told from staying there. timelineReachedEnd says the reader has
+	// been at the end of the timeline, which the button back to the
+	// latest message waits for: a list opening at its top is about to be
+	// scrolled there.
+	timelineMount      int
+	timelineTopRow     int
+	timelineReachedEnd bool
 
 	searchQuery   *ui.Signal[string]
 	searchFrom    *ui.Signal[string]
@@ -110,23 +157,13 @@ type desktopApp struct {
 	searchNotice  *ui.Signal[string]
 	searchLoading *ui.Signal[bool]
 
-	schedules        *ui.Signal[[]scheduler.Schedule]
-	scheduleSelected *ui.Signal[string]
-	scheduleMessage  *ui.Signal[string]
-	scheduleKind     *ui.Signal[string]
-	scheduleExpr     *ui.Signal[string]
-	scheduleTZ       *ui.Signal[string]
-	scheduleEnabled  *ui.Signal[bool]
-	schedulePreview  *ui.Signal[string]
-	scheduleError    *ui.Signal[string]
-	scheduleRuns     *ui.Signal[[]logs.TaskLog]
-
-	activityLogs    *ui.Signal[[]logs.TaskLog]
-	activityDetail  *ui.Signal[string]
-	activitySummary *ui.Signal[logs.TaskSummary]
-	activityUsage   *ui.Signal[logs.DiskUsageReport]
-	activityHealth  *ui.Signal[map[string]any]
-	activityError   *ui.Signal[string]
+	activityLogs        *ui.Signal[[]logs.TaskLog]
+	activityDetail      *ui.Signal[string]
+	activityDetailTools *ui.Signal[[]activityTool]
+	activitySummary     *ui.Signal[logs.TaskSummary]
+	activityUsage       *ui.Signal[logs.DiskUsageReport]
+	activityHealth      *ui.Signal[map[string]any]
+	activityError       *ui.Signal[string]
 
 	projects      *ui.Signal[[]homeProject]
 	activeProject *ui.Signal[string]
@@ -137,6 +174,8 @@ type desktopApp struct {
 
 	settingsCategory *ui.Signal[string]
 	settingsStatus   *ui.Signal[string]
+	sfAppearance     *ui.Signal[string]
+	showStatusBar    *ui.Signal[bool]
 	tailscaleURL     *ui.Signal[string]
 	sfRole           *ui.Signal[string]
 	sfLocation       *ui.Signal[string]
@@ -166,6 +205,12 @@ type desktopApp struct {
 	terminalError   *ui.Signal[string]
 	terminalSeq     int
 	terminal        *terminalSession
+
+	// toast is the brief bottom-center confirmation of the active window;
+	// toastSeq rejects the expiry timer of a toast replaced mid-flight.
+	toast      *ui.Signal[toastState]
+	toastSeq   int
+	toastTimer *time.Timer
 }
 
 func signal[T comparable](value T) *ui.Signal[T] { return ui.NewSignal(value) }
@@ -177,61 +222,62 @@ func valueSignal[T any](value T) *ui.Signal[T] {
 func newDesktopApp(profile desktopclient.Profile) *desktopApp {
 	ctx, cancel := context.WithCancel(context.Background())
 	app := &desktopApp{
-		rootCtx:          ctx,
-		cancel:           cancel,
-		profile:          profile,
-		cache:            desktopclient.NewCacheStore(desktopclient.CachePath()),
-		conn:             signal("Offline"),
-		connDetail:       signal("Not connected"),
-		health:           signal(desktopclient.Health{}),
-		archiveEnabled:   signal(false),
-		historyEnabled:   signal(false),
-		nav:              signal("chat"),
-		pal:              command.NewState(),
-		messages:         valueSignal([]*chatMessage{}),
-		timelineCursor:   signal(""),
-		timelineHasMore:  signal(false),
-		draft:            signal(""),
-		attachments:      valueSignal([]chatAttachment{}),
-		sending:          signal(false),
-		streaming:        signal(false),
-		activeTaskID:     signal(""),
-		cancelRequested:  signal(false),
-		chatError:        signal(""),
-		pending:          map[string]*chatMessage{},
-		searchQuery:      signal(""),
-		searchFrom:       signal(""),
-		searchTo:         signal(""),
-		searchResults:    valueSignal([]desktopclient.SearchItem{}),
-		searchCursor:     signal(""),
-		searchMode:       signal("Local cache"),
-		searchNotice:     signal(""),
-		searchLoading:    signal(false),
-		schedules:        valueSignal([]scheduler.Schedule{}),
-		scheduleSelected: signal(""),
-		scheduleMessage:  signal(""),
-		scheduleKind:     signal("cron"),
-		scheduleExpr:     signal(""),
-		scheduleTZ:       signal(scheduler.DefaultTZ),
-		scheduleEnabled:  signal(true),
-		schedulePreview:  signal(""),
-		scheduleError:    signal(""),
-		scheduleRuns:     valueSignal([]logs.TaskLog{}),
-		activityLogs:     valueSignal([]logs.TaskLog{}),
-		activityDetail:   signal(""),
-		activitySummary:  valueSignal(logs.TaskSummary{}),
-		activityUsage:    valueSignal(logs.DiskUsageReport{}),
-		activityHealth:   valueSignal(map[string]any{}),
-		activityError:    signal(""),
-		projects:         valueSignal([]homeProject{}),
-		activeProject:    signal(""),
-		projectError:     signal(""),
-		settingsCategory: signal("backend"),
-		settingsStatus:   signal(""),
-		tailscaleURL:     signal(""),
-		sfRole:           signal(profile.BackendRole),
-		sfLocation:       signal(profile.BackendLocation),
-		sfExpose:         signal(profile.ExposeViaTailscale),
+		rootCtx:             ctx,
+		cancel:              cancel,
+		profile:             profile,
+		cache:               desktopclient.NewCacheStore(desktopclient.CachePath()),
+		conn:                signal("Offline"),
+		connDetail:          signal("Not connected"),
+		health:              signal(desktopclient.Health{}),
+		archiveEnabled:      signal(false),
+		historyEnabled:      signal(false),
+		nav:                 signal("chat"),
+		pal:                 command.NewState(),
+		paletteSel:          signal(""),
+		messages:            valueSignal([]*chatMessage{}),
+		timelineCursor:      signal(""),
+		timelineHasMore:     signal(false),
+		timelineLoading:     signal(false),
+		timelineView:        signal(timelineView{}),
+		dayDividers:         map[string]ui.Element{},
+		copiedMessageID:     signal(""),
+		draft:               signal(""),
+		composerFocused:     signal(false),
+		attachments:         valueSignal([]chatAttachment{}),
+		sending:             signal(false),
+		streaming:           signal(false),
+		activeTaskID:        signal(""),
+		cancelRequested:     signal(false),
+		chatError:           signal(""),
+		pending:             map[string]*chatMessage{},
+		previewing:          signal(false),
+		previewImage:        signal[*chatImage](nil),
+		searchQuery:         signal(""),
+		searchFrom:          signal(""),
+		searchTo:            signal(""),
+		searchResults:       valueSignal([]desktopclient.SearchItem{}),
+		searchCursor:        signal(""),
+		searchMode:          signal("Local cache"),
+		searchNotice:        signal(""),
+		searchLoading:       signal(false),
+		activityLogs:        valueSignal([]logs.TaskLog{}),
+		activityDetail:      signal(""),
+		activityDetailTools: valueSignal([]activityTool{}),
+		activitySummary:     valueSignal(logs.TaskSummary{}),
+		activityUsage:       valueSignal(logs.DiskUsageReport{}),
+		activityHealth:      valueSignal(map[string]any{}),
+		activityError:       signal(""),
+		projects:            valueSignal([]homeProject{}),
+		activeProject:       signal(""),
+		projectError:        signal(""),
+		settingsCategory:    signal("backend"),
+		settingsStatus:      signal(""),
+		sfAppearance:        signal(normalizeAppearance(profile.Appearance)),
+		showStatusBar:       signal(profile.ShowStatusBar),
+		tailscaleURL:        signal(""),
+		sfRole:              signal(profile.BackendRole),
+		sfLocation:          signal(profile.BackendLocation),
+		sfExpose:            signal(profile.ExposeViaTailscale),
 		sfConnectTS: signal(profile.ConnectViaTailscale ||
 			profile.BackendLocation == desktopclient.BackendLocationRemote),
 		sfEndpoint:      signal(profile.RemoteEndpoint),
@@ -255,6 +301,7 @@ func newDesktopApp(profile desktopclient.Profile) *desktopApp {
 		terminalTitle:   signal("Local coding agent"),
 		terminalPrepare: signal(false),
 		terminalError:   signal(""),
+		toast:           signal(toastState{}),
 	}
 	app.pal.Label = "Commands"
 	return app
@@ -292,9 +339,58 @@ func (a *desktopApp) loadCachedTimeline() {
 		sortChatMessages(messages)
 	}
 	a.messages.Set(messages)
+	a.loadTimelineImages(messages...)
 	a.timelineCursor.Set("")
 	a.timelineHasMore.Set(false)
 	a.scrollLatestOnce = true
+	a.resetTimelineContext()
+}
+
+// postMain runs fn on the UI loop.
+func (a *desktopApp) postMain(fn func()) {
+	if a.uiPost != nil {
+		a.uiPost(fn)
+		return
+	}
+	if a.win != nil {
+		a.win.Update(fn)
+		return
+	}
+	fn()
+}
+
+// loadTimelineImages fetches the images of messages read from the backend
+// timeline and shows them once decoded. The files live on the backend, so the
+// desktop asks the API for each path listed on a message.
+func (a *desktopApp) loadTimelineImages(messages ...*chatMessage) {
+	client := a.client
+	if client == nil {
+		return
+	}
+	for _, message := range messages {
+		if message == nil || len(message.images) == 0 || message.bitmaps == nil || len(message.bitmaps.Peek()) > 0 {
+			continue
+		}
+		paths := append([]string(nil), message.images...)
+		go func(message *chatMessage, paths []string) {
+			loaded := make([]chatImage, 0, len(paths))
+			for _, path := range paths {
+				raw, err := a.fetchMessageImage(client, path)
+				if err != nil {
+					continue
+				}
+				bitmap, err := ui.DecodeBitmapScaled(raw, messageImageMaxSide)
+				if err != nil {
+					continue
+				}
+				loaded = append(loaded, chatImage{key: path, bitmap: bitmap})
+			}
+			if len(loaded) == 0 {
+				return
+			}
+			a.postMain(func() { message.bitmaps.Set(loaded) })
+		}(message, paths)
+	}
 }
 
 func (a *desktopApp) messagesFromTimeline(items []desktopclient.TimelineItem) []*chatMessage {
@@ -316,6 +412,7 @@ func sortChatMessages(messages []*chatMessage) {
 
 func (a *desktopApp) replaceTimeline(page desktopclient.TimelineResponse) {
 	serverMessages := a.messagesFromTimeline(page.Items)
+	a.loadTimelineImages(serverMessages...)
 	active := a.activeTaskID.Peek()
 	var pending []*chatMessage
 	if active != "" {
@@ -333,6 +430,7 @@ func (a *desktopApp) replaceTimeline(page desktopclient.TimelineResponse) {
 	a.archiveEnabled.Set(page.ArchiveEnabled)
 	a.historyEnabled.Set(page.HistorySearchEnabled)
 	a.scrollLatestOnce = true
+	a.resetTimelineContext()
 }
 
 func (a *desktopApp) formatTime(ms int64) string {
@@ -344,10 +442,12 @@ func (a *desktopApp) formatTime(ms int64) string {
 
 func (a *desktopApp) profileFromSignals() desktopclient.Profile {
 	profile := a.profile
-	profile.BackendRole = a.sfRole.Peek()
-	profile.BackendLocation = a.sfLocation.Peek()
-	profile.ExposeViaTailscale = a.sfExpose.Peek()
-	profile.ConnectViaTailscale = a.sfConnectTS.Peek()
+	profile.Appearance = normalizeAppearance(a.sfAppearance.Get())
+	profile.ShowStatusBar = a.showStatusBar.Get()
+	profile.BackendRole = a.sfRole.Get()
+	profile.BackendLocation = a.sfLocation.Get()
+	profile.ExposeViaTailscale = a.sfExpose.Get()
+	profile.ConnectViaTailscale = a.sfConnectTS.Get()
 	if profile.BackendRole == desktopclient.BackendRoleConnect {
 		if profile.ConnectViaTailscale {
 			profile.BackendLocation = desktopclient.BackendLocationRemote
@@ -355,16 +455,16 @@ func (a *desktopApp) profileFromSignals() desktopclient.Profile {
 			profile.BackendLocation = desktopclient.BackendLocationLocal
 		}
 	}
-	profile.RemoteEndpoint = strings.TrimSpace(a.sfEndpoint.Peek())
-	profile.TailscaleNode = strings.TrimSpace(a.sfTSNode.Peek())
-	profile.TailscaleClient = strings.TrimSpace(a.sfTSClient.Peek())
-	profile.TailscaleOwner = strings.TrimSpace(a.sfTSOwner.Peek())
-	profile.HelperBinary = desktopclient.ExpandPath(a.sfHelperBinary.Peek())
-	profile.DataRoot = desktopclient.ExpandPath(a.sfDataRoot.Peek())
-	profile.ConfigDir = desktopclient.ExpandPath(a.sfConfigDir.Peek())
-	profile.BotlerHomeDir = desktopclient.ExpandPath(a.sfHomeDir.Peek())
-	profile.CodingAgent = strings.TrimSpace(a.sfCodingAgent.Peek())
-	profile.OpenAtLogin = a.sfOpenAtLogin.Peek()
+	profile.RemoteEndpoint = strings.TrimSpace(a.sfEndpoint.Get())
+	profile.TailscaleNode = strings.TrimSpace(a.sfTSNode.Get())
+	profile.TailscaleClient = strings.TrimSpace(a.sfTSClient.Get())
+	profile.TailscaleOwner = strings.TrimSpace(a.sfTSOwner.Get())
+	profile.HelperBinary = desktopclient.ExpandPath(a.sfHelperBinary.Get())
+	profile.DataRoot = desktopclient.ExpandPath(a.sfDataRoot.Get())
+	profile.ConfigDir = desktopclient.ExpandPath(a.sfConfigDir.Get())
+	profile.BotlerHomeDir = desktopclient.ExpandPath(a.sfHomeDir.Get())
+	profile.CodingAgent = strings.TrimSpace(a.sfCodingAgent.Get())
+	profile.OpenAtLogin = a.sfOpenAtLogin.Get()
 	if profile.ConfigDir != "" {
 		profile.RuntimeFile = filepath.Join(profile.ConfigDir, "desktop-runtime.json")
 	}
@@ -374,14 +474,17 @@ func (a *desktopApp) profileFromSignals() desktopclient.Profile {
 func (a *desktopApp) applyProfile(reconnect bool) {
 	profile := a.profileFromSignals()
 	if err := desktopclient.SaveProfile(profile); err != nil {
-		a.settingsStatus.Set("Save failed: " + err.Error())
+		a.setSettingsStatus("Save failed: " + err.Error())
 		return
 	}
 	a.profile = profile
+	if a.win != nil {
+		applyAppearance(profile.Appearance)
+	}
 	if err := mygo.App.SetOpenAtLogin(profile.OpenAtLogin); err != nil {
-		a.settingsStatus.Set("Saved, but login-item update failed: " + err.Error())
+		a.setSettingsStatus("Saved, but login-item update failed: " + err.Error())
 	} else {
-		a.settingsStatus.Set("Saved")
+		a.setSettingsStatus("Saved")
 	}
 	if reconnect {
 		if profile.BackendRole == desktopclient.BackendRoleApp {

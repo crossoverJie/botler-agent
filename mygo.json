@@ -5,5 +5,8 @@
   "icon": "cmd/botler-desktop/assets/botler-agent-icon-1024.png",
   "windows": {
     "icon": "cmd/botler-desktop/assets/botler-agent.ico"
+  },
+  "macos": {
+    "icon": "cmd/botler-desktop/assets/macos/botler-agent.icns"
   }
 }

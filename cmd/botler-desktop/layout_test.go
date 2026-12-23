@@ -194,23 +194,23 @@ func TestSidebarNavigationAndCommandPalette(t *testing.T) {
 	tester := ui.NewTester(app.view, 1180, 780)
 	tester.Frame()
 
-	if err := tester.Click("Schedules"); err != nil {
-		t.Fatalf("clicking sidebar Schedules: %v", err)
+	if err := tester.Click("Search"); err != nil {
+		t.Fatalf("clicking sidebar Search: %v", err)
 	}
 	tester.Frame()
-	if got := app.nav.Peek(); got != "schedules" {
-		t.Fatalf("nav after sidebar click = %q, want schedules", got)
+	if got := app.nav.Peek(); got != "search" {
+		t.Fatalf("nav after sidebar click = %q, want search", got)
 	}
-	if !tester.HasText("New schedule") {
-		t.Fatalf("schedules page did not render: %v", tester.Texts())
+	if !tester.HasText("Keyword and date range only") {
+		t.Fatalf("search page did not render: %v", tester.Texts())
 	}
 	tester.Key(0, ui.KeyDown)
 	tester.Frame()
-	if got := app.nav.Peek(); got != "search" {
-		t.Fatalf("nav after Down in sidebar = %q, want search", got)
+	if got := app.nav.Peek(); got != "data" {
+		t.Fatalf("nav after Down in sidebar = %q, want data", got)
 	}
-	if !tester.HasText("Keyword and date range only") {
-		t.Fatalf("search page did not render after keyboard navigation: %v", tester.Texts())
+	if !tester.HasText("No botler-home projects found") {
+		t.Fatalf("data page did not render after keyboard navigation: %v", tester.Texts())
 	}
 
 	tester.Key(ui.Cmd, ui.KeyK)
@@ -244,6 +244,35 @@ func TestSidebarNavigationAndCommandPalette(t *testing.T) {
 	}
 }
 
+func TestSidebarUsesBotlerWidthAndBackground(t *testing.T) {
+	app := seededChatApp(t, 4)
+	tester := ui.NewTester(app.view, 1180, 780)
+	tester.Frame()
+	sidebar, ok := tester.AccessByRole(ui.RoleTree, "Navigation")
+	if !ok {
+		t.Fatal("navigation sidebar not found")
+	}
+	if sidebar.Bounds.W < 199 || sidebar.Bounds.W > 201 {
+		t.Fatalf("sidebar width = %.1f, want 200", sidebar.Bounds.W)
+	}
+	near := func(name string, pixel [3]int, want [3]int) {
+		t.Helper()
+		for i := range want {
+			if diff := pixel[i] - want[i]; diff < -2 || diff > 2 {
+				t.Errorf("%s pixel at (190, 450) = %v, want %v", name, pixel, want)
+				return
+			}
+		}
+	}
+	c := tester.Image().RGBAAt(190, 450)
+	near("light sidebar", [3]int{int(c.R), int(c.G), int(c.B)}, [3]int{0xEC, 0xEE, 0xE8})
+
+	tester.SetDark(true)
+	tester.Frame()
+	c = tester.Image().RGBAAt(190, 450)
+	near("dark sidebar", [3]int{int(c.R), int(c.G), int(c.B)}, [3]int{0x14, 0x17, 0x18})
+}
+
 func TestPagesFitMinimumWindow(t *testing.T) {
 	profile := desktopclient.DefaultProfile()
 	profile.BotlerHomeDir = t.TempDir()
@@ -257,7 +286,6 @@ func TestPagesFitMinimumWindow(t *testing.T) {
 		text string
 	}{
 		{"chat", "Message Botler"},
-		{"schedules", "New schedule"},
 		{"search", "Keyword and date range only"},
 		{"data", "No botler-home projects found"},
 		{"activity", "Connect to a backend to inspect task activity."},
@@ -304,7 +332,7 @@ func TestPrimaryControlsHaveAccessibleNamesAndNoUntrackedReads(t *testing.T) {
 	t.Cleanup(app.cancel)
 	tester := ui.NewTester(app.view, 1180, 780)
 	tester.Frame()
-	for _, page := range []string{"chat", "schedules", "search", "data", "activity"} {
+	for _, page := range []string{"chat", "search", "data", "activity"} {
 		app.nav.Set(page)
 		tester.Frame()
 		for _, info := range tester.AccessAll() {
@@ -465,5 +493,47 @@ func TestBackendStatusIsInformationalOnly(t *testing.T) {
 	}
 	if _, ok := tester.AccessByRole(ui.RoleButton, "Settings"); !ok {
 		t.Fatal("Settings entry should remain the single settings button in the sidebar")
+	}
+}
+
+func TestTopBarUsesCompactToolbarButtons(t *testing.T) {
+	profile := desktopclient.DefaultProfile()
+	profile.BotlerHomeDir = t.TempDir()
+	app := newDesktopApp(profile)
+	t.Cleanup(app.cancel)
+	const width, height = 1180, 780
+	tester := ui.NewTester(app.view, width, height)
+	tester.SetTitleBar(ui.TitleBar{Height: 52, Left: 78, Right: 40, Bottom: 38, ControlsLeft: 12})
+	tester.Frame()
+	refresh, ok := tester.AccessByRole(ui.RoleButton, "Refresh timeline")
+	if !ok {
+		t.Fatal("refresh toolbar button not found")
+	}
+	run, ok := tester.AccessByRole(ui.RoleButton, "Run Agent")
+	if !ok {
+		t.Fatal("run agent toolbar button not found")
+	}
+	palette, ok := tester.AccessByRole(ui.RoleButton, "Open command palette")
+	if !ok {
+		t.Fatal("command palette toolbar button not found")
+	}
+	for name, r := range map[string]ui.Rect{"refresh": refresh.Bounds, "run agent": run.Bounds, "command palette": palette.Bounds} {
+		withinWindow(t, name, r, width, height)
+	}
+	if !(refresh.Bounds.X < run.Bounds.X && run.Bounds.X < palette.Bounds.X) {
+		t.Fatalf("toolbar buttons out of order: refresh=%+v run=%+v palette=%+v", refresh.Bounds, run.Bounds, palette.Bounds)
+	}
+}
+
+func TestSettingsUsesSwitchesForBooleans(t *testing.T) {
+	profile := desktopclient.DefaultProfile()
+	profile.BotlerHomeDir = t.TempDir()
+	app := newDesktopApp(profile)
+	t.Cleanup(app.cancel)
+	app.sfRole.Set(desktopclient.BackendRoleApp)
+	tester := ui.NewTester(app.settingsView, 820, 660)
+	tester.Frame()
+	if _, ok := tester.AccessByRole(ui.RoleSwitch, "Open Botler at login"); !ok {
+		t.Fatalf("settings boolean is not a switch: %v", tester.Texts())
 	}
 }

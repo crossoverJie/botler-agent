@@ -14,14 +14,14 @@ var (
 	searchToolbarStyle = s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Padding(12, 18),
 		s.NoShrink(true), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border))
 	searchInfoStyle   = s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Padding(8, 18), s.NoShrink(true))
-	searchResultStyle = s.Of(s.Width(s.Fill), s.Padding(12, 14), s.Gap(6), s.Radius(12),
+	searchResultStyle = s.Of(s.Width(s.Fill), s.Padding(12, 14), s.Gap(6), s.Radius(10),
 		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
 	searchContentStyle = s.Of(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.MaxWidth(900), s.AlignSelf(s.Center),
 		s.Padding(14, 18), s.Gap(8))
 )
 
 func (a *desktopApp) searchView() {
-	ui.Column().Style(pageColumn).Children(func() {
+	ui.Column().Key("page:search").Style(pageColumn, motionPage, pageEnter, pageExit).Children(func() {
 		pageHeader("Search", "Keyword and date range only", nil)
 		ui.Row().Style(searchToolbarStyle).Children(func() {
 			query := ui.TextInput(a.searchQuery).Placeholder("Search history").OnSubmit(a.runSearch)
@@ -63,18 +63,18 @@ func (a *desktopApp) searchView() {
 				ui.ScrollView().Style(searchContentStyle).Children(func() {
 					ui.For(a.searchResults, func(item desktopclient.SearchItem) string { return item.ID }, func(item desktopclient.SearchItem) {
 						ui.Column().Style(searchResultStyle).Children(func() {
-							meta := []string{}
-							if item.SourceType != "" {
-								meta = append(meta, item.SourceType)
-							}
-							if item.Project != "" {
-								meta = append(meta, item.Project)
-							}
-							if item.Time > 0 {
-								meta = append(meta, time.UnixMilli(item.Time).Local().Format("Jan 2, 15:04"))
-							}
-							if len(meta) > 0 {
-								ui.Text(strings.Join(meta, " · ")).Style(smallFaintStyle)
+							if item.SourceType != "" || item.Project != "" || item.Time > 0 {
+								ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.Wrap(true)).Children(func() {
+									if item.SourceType != "" {
+										ui.Text(item.SourceType).Style(smallFaintStyle)
+									}
+									if item.Project != "" {
+										laneChip(projectLane(item.Project), item.Project)
+									}
+									if item.Time > 0 {
+										ui.Text(time.UnixMilli(item.Time).Local().Format("Jan 2, 15:04")).Style(smallFaintStyle)
+									}
+								})
 							}
 							ui.Text(item.Text).Selectable()
 						})

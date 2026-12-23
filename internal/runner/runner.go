@@ -45,8 +45,11 @@ const maxHistoryRecallChars = 500
 
 // Result is the outcome of one task run.
 type Result struct {
-	Text                   string
-	Images                 []string
+	Text   string
+	Images []string
+	// SavedInboundImages are the DATA_ROOT-relative paths of inbound images persisted for this
+	// task, in the order they were received.
+	SavedInboundImages     []string
 	Mutated                bool
 	Log                    *logs.TaskLog
 	RecordConversationTurn bool
@@ -672,6 +675,7 @@ func RunTask(ctx context.Context, userMessage string, lc *LogContext) (result *R
 	return &Result{
 		Text:                   text,
 		Images:                 outImages,
+		SavedInboundImages:     savedPaths,
 		Mutated:                mutated,
 		Log:                    &log,
 		RecordConversationTurn: ShouldRecordConversationTurn(run.ToolNames, len(savedPaths)),

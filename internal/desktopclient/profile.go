@@ -18,6 +18,11 @@ const (
 
 // Profile is the non-secret local configuration of one desktop client.
 type Profile struct {
+	// Appearance is the desktop appearance preference: "system" (default),
+	// "light" or "dark".
+	Appearance string `json:"appearance,omitempty"`
+	// ShowStatusBar shows the quiet bottom status strip on the main window.
+	ShowStatusBar       bool   `json:"show_status_bar,omitempty"`
 	BackendRole         string `json:"backend_role"`
 	BackendLocation     string `json:"backend_location"`
 	ExposeViaTailscale  bool   `json:"expose_via_tailscale"`
@@ -86,6 +91,7 @@ func DefaultProfile() Profile {
 		home = filepath.Join(homeDir(), "botler-home")
 	}
 	return Profile{
+		Appearance:      "system",
 		BackendRole:     BackendRoleConnect,
 		BackendLocation: BackendLocationLocal,
 		RuntimeFile:     filepath.Join(configDir, "desktop-runtime.json"),
@@ -117,6 +123,9 @@ func LoadProfile() (Profile, error) {
 }
 
 func completeProfile(profile, defaults Profile) Profile {
+	if profile.Appearance == "" {
+		profile.Appearance = defaults.Appearance
+	}
 	if profile.BackendRole == "" {
 		profile.BackendRole = defaults.BackendRole
 	}

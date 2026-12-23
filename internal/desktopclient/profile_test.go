@@ -30,7 +30,7 @@ func TestProfileRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	if defaulted, err := LoadProfile(); err != nil || defaulted.WindowWidth != 1180 ||
-		defaulted.WindowHeight != 780 || defaulted.BackendRole == "" {
+		defaulted.WindowHeight != 780 || defaulted.BackendRole == "" || defaulted.Appearance != "system" {
 		t.Fatalf("empty profile must receive defaults: %+v, err=%v", defaulted, err)
 	}
 	profile := DefaultProfile()
@@ -40,6 +40,8 @@ func TestProfileRoundTrip(t *testing.T) {
 	profile.TailscaleOwner = "owner@example.com"
 	profile.DataRoot = "/tmp/data"
 	profile.CodingAgent = "claude"
+	profile.Appearance = "dark"
+	profile.ShowStatusBar = true
 	profile.WindowWidth = 1300
 	if err := SaveProfile(profile); err != nil {
 		t.Fatal(err)
@@ -50,7 +52,7 @@ func TestProfileRoundTrip(t *testing.T) {
 	}
 	if got.BackendRole != BackendRoleApp || !got.ExposeViaTailscale ||
 		got.TailscaleNode != "botler-home" || got.TailscaleOwner != "owner@example.com" ||
-		got.DataRoot != "/tmp/data" || got.CodingAgent != "claude" || got.WindowWidth != 1300 {
+		got.DataRoot != "/tmp/data" || got.CodingAgent != "claude" || got.Appearance != "dark" || !got.ShowStatusBar || got.WindowWidth != 1300 {
 		t.Fatalf("profile round trip mismatch: %+v", got)
 	}
 	t.Setenv("BOTLER_CONFIG_DIR", got.ConfigDir)

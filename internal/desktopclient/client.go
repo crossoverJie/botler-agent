@@ -169,6 +169,43 @@ func (c *Client) Submit(ctx context.Context, message, projectHint string, images
 	return out.TaskID, err
 }
 
+// Image fetches an image stored under the backend's DATA_ROOT by its path.
+func (c *Client) Image(ctx context.Context, path string) ([]byte, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
+	q := url.Values{"path": []string{path}}
+	req, err := c.newRequest(ctx, http.MethodGet, c.endpoint("/v1/images", q), nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > maxResponseBody {
+		return nil, errors.New("desktop API response too large")
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		var payload struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(raw, &payload)
+		return nil, &APIError{Status: resp.StatusCode, Message: payload.Error}
+	}
+	if len(raw) == 0 {
+		return nil, errors.New("empty image response")
+	}
+	return raw, nil
+}
+
 // Task fetches the current or final task snapshot.
 func (c *Client) Task(ctx context.Context, taskID string) (TaskSnapshot, error) {
 	var out TaskSnapshot

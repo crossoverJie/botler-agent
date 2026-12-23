@@ -1,8 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/command"
@@ -17,7 +19,14 @@ var (
 		s.Pressed(s.Background(s.Palette.SurfacePressed)))
 	backendStatusStyle = s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8),
 		s.Padding(6, 8), s.Radius(6))
-	shortcutButtonStyle = s.Of(s.Height(28), s.Padding(0, 8), s.Gap(5), s.Radius(6), s.MinWidth(0))
+	statusDotStyle = s.Of(s.Width(8), s.Height(8), s.Radius(999), s.NoShrink(true))
+
+	// statusBarStyle is the optional 24 DIP strip along the bottom of the
+	// main window, styled as a quiet Mojian-style status bar.
+	statusBarStyle = s.Of(s.Width(s.Fill), s.Height(24), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8),
+		s.Padding(0, 12), s.Background(sidebarBG), s.BorderWidth(1, 0, 0, 0), s.BorderColor(tokens.Divider), s.NoShrink(true))
+	statusBarButtonStyle = s.Of(s.Height(20), s.Padding(0, 6), s.Radius(4), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(5),
+		s.Hover(s.Background(tokens.Hover)), s.Pressed(s.Background(tokens.Pressed)), motionColors)
 )
 
 func (a *desktopApp) view() {
@@ -38,15 +47,17 @@ func (a *desktopApp) view() {
 				a.connectionBanner()
 				ui.Show(a.terminalOpen, a.terminalView, func() {
 					ui.Show(func() bool { return a.nav.Get() == "chat" }, a.chatView)
-					ui.Show(func() bool { return a.nav.Get() == "schedules" }, a.scheduleView)
 					ui.Show(func() bool { return a.nav.Get() == "search" }, a.searchView)
 					ui.Show(func() bool { return a.nav.Get() == "data" }, a.dataView)
 					ui.Show(func() bool { return a.nav.Get() == "activity" }, a.activityView)
 				})
+				a.statusBarView()
 			})
 		})
 	})
 	a.paletteView()
+	a.imagePreviewView()
+	a.toastView(toastScopeMain)
 }
 
 func (a *desktopApp) sidebarView() {
@@ -71,10 +82,11 @@ func (a *desktopApp) sidebarView() {
 			return s.Of(s.Width(s.Fill), s.Height(max(bar.Get().Bottom, 16)))
 		}))
 		ui.Sidebar(a.nav, func() {
-			ui.SidebarSection("Workspace", nil, func() {
+			ui.SidebarSection("Conversation", nil, func() {
 				ui.SidebarItem("chat", icons.chat, pageTitle("chat"))
-				ui.SidebarItem("schedules", icons.calendar, pageTitle("schedules"))
 				ui.SidebarItem("search", icons.search, pageTitle("search"))
+			})
+			ui.SidebarSection("Workspace", nil, func() {
 				ui.SidebarItem("data", icons.grid, pageTitle("data"))
 				ui.SidebarItem("activity", icons.activity, pageTitle("activity"))
 			})
@@ -98,7 +110,7 @@ func (a *desktopApp) topBarView() {
 		b := bar.Get()
 		return s.Of(
 			s.Width(s.Fill),
-			s.Height(max(b.Height, 52)),
+			s.Height(max(b.Height, titleBarHeight)),
 			s.Direction(s.Horizontal),
 			s.Align(s.Center),
 			s.Gap(10),
@@ -106,42 +118,141 @@ func (a *desktopApp) topBarView() {
 			s.NoShrink(true),
 		)
 	})).Children(func() {
-		ui.Text(func() string {
-			if a.terminalOpen.Get() {
-				return "Local Agent"
-			}
-			return pageTitle(a.nav.Get())
-		}).Style(pageTitleStyle)
+		ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.NoShrink(true)).Children(func() {
+			ui.Show(func() bool {
+				return a.terminalOpen.Get() || a.nav.Get() == "chat"
+			}, func() {
+				brandMark(brandBitmap(20), 20, 6).Label("Botler logo").AccessHidden(true).Tooltip("Botler")
+			})
+			ui.Text(func() string {
+				if a.terminalOpen.Get() {
+					return "Local Agent"
+				}
+				return pageTitle(a.nav.Get())
+			}).Style(pageTitleStyle).Role(ui.RoleHeading).Level(1)
+		})
 		ui.Show(a.terminalOpen, func() {
 			ui.Text(a.terminalTitle).Style(smallMutedStyle, s.SingleLine(true))
 		})
+		a.backendChipView()
 		ui.Spacer()
-		ui.Show(func() bool {
-			return !a.terminalOpen.Get() && a.nav.Get() == "chat"
-		}, func() {
-			iconTextButton(icons.refresh, "Refresh", a.refreshTimeline).Disabled(func() bool { return !a.isOnline() })
+		ui.Toolbar(func() {
+			ui.Show(func() bool {
+				return !a.terminalOpen.Get() && a.nav.Get() == "chat"
+			}, func() {
+				refresh := toolbarIconButton(icons.refresh, "Refresh timeline", a.refreshTimeline).
+					Disabled(func() bool { return !a.isOnline() })
+				refresh.Tooltip("Refresh timeline")
+			})
+			run := toolbarTextButton(icons.terminal, "Run Agent", a.runLocalAgent).Disabled(a.terminalOpen)
+			run.Tooltip("Run Agent (⌘⇧A)")
+			ui.Box().Style(s.Width(1), s.Height(16), s.Background(dividerLine), s.Margin(0, 4, 0, 4), s.NoShrink(true))
+			cmd := toolbarIconButton(icons.command, "Open command palette", func() { a.pal.Open.Set(true) })
+			cmd.Tooltip("Command palette (⌘K)")
+		}).Label("Page actions").Style(s.Padding(0), s.Gap(2))
+	})
+}
+
+// modelLabel is the active provider/model pair, or "" when the backend has
+// not reported one yet. Callers read it in a tracked binding.
+func (a *desktopApp) modelLabel() string {
+	health := a.health.Get()
+	if health.Model == "" {
+		return ""
+	}
+	if health.Provider == "" {
+		return health.Model
+	}
+	return health.Provider + "/" + health.Model
+}
+
+// backendChipView is the quiet status chip in the title bar's track: a
+// state dot, the connection label, the active model and the backend
+// detail. It is informational, not a control.
+func (a *desktopApp) backendChipView() {
+	statusColor := func() s.Color {
+		switch a.conn.Get() {
+		case "App backend", "External backend":
+			return tokens.Success
+		case "Connecting":
+			return tokens.Warning
+		default:
+			return tokens.Danger
+		}
+	}
+	// The model is shown on its own, never inside an ellipsized detail
+	// string: the dialog header is where the user checks which model is
+	// answering. Without a reported model the raw connection detail stands
+	// in for it.
+	detail := func() string {
+		if a.modelLabel() != "" {
+			return ""
+		}
+		return a.connDetail.Get()
+	}
+	version := func() string {
+		if a.modelLabel() == "" {
+			return ""
+		}
+		return a.health.Get().Version
+	}
+	full := func() string {
+		text := a.backendStatusLabel()
+		if model := a.modelLabel(); model != "" {
+			return text + " · " + model
+		}
+		if detail() != "" {
+			return text + " · " + detail()
+		}
+		return text
+	}
+	chip := ui.Row().Style(trackChipStyle, s.BorderWidth(1), s.BorderColor(tokens.TrackBorder), motionColors).
+		Label(full).Tooltip(full)
+	trackSurface(chip, tokens.Track)
+	chip.Children(func() {
+		ui.Box().Style(statusDotStyle, s.Dynamic(func() s.Attr { return s.Background(statusColor()) }))
+		ui.Text(a.backendStatusLabel).Style(rem(12), s.FontWeight(s.Medium), s.TextColor(tokens.Text), s.SingleLine(true), s.NoShrink(true))
+		ui.Show(func() bool { return a.modelLabel() != "" }, func() {
+			ui.Text("·").Style(smallFaintStyle)
+			ui.Text(a.modelLabel).Style(rem(12), s.TextColor(tokens.TextMuted), s.SingleLine(true), s.NoShrink(true))
 		})
-		iconTextButton(icons.terminal, "Run Agent", a.runLocalAgent).Disabled(a.terminalOpen)
-		cmd := ui.Button("").Label("Open command palette").Tooltip("Command palette").
-			OnClick(func() { a.pal.Open.Set(true) }).Style(shortcutButtonStyle)
-		cmd.Children(func() {
-			iconGlyph(icons.command, 14)
-			ui.Text("K").Style(s.FontSize(12), s.FontWeight(s.Medium))
+		ui.Show(func() bool { return detail() != "" }, func() {
+			ui.Text("·").Style(smallFaintStyle)
+			ui.Text(detail).Style(smallMutedStyle, s.SingleLine(true), s.Ellipsis("…"), s.MaxWidth(260), s.MinWidth(0))
+		})
+		ui.Show(func() bool { return version() != "" }, func() {
+			ui.Text("·").Style(smallFaintStyle)
+			ui.Text(version).Style(smallFaintStyle, s.SingleLine(true), s.Ellipsis("…"), s.MaxWidth(120), s.MinWidth(0))
 		})
 	})
 }
 
-func (a *desktopApp) backendStatusView() {
-	statusColor := func() s.Color {
-		switch a.conn.Get() {
-		case "App backend", "External backend":
-			return s.Palette.Success
-		case "Connecting":
-			return s.Palette.Warning
-		default:
-			return s.Palette.Danger
-		}
+// backendStatusColor is the dot color for the current connection state.
+func (a *desktopApp) backendStatusColor() s.Color {
+	switch a.conn.Get() {
+	case "App backend", "External backend":
+		return tokens.Success
+	case "Connecting":
+		return tokens.Warning
+	default:
+		return tokens.Danger
 	}
+}
+
+// backendShortStatus is the one-word connection state used in compact
+// status lines.
+func (a *desktopApp) backendShortStatus() string {
+	switch a.conn.Get() {
+	case "App backend", "External backend":
+		return "Connected"
+	case "Connecting":
+		return "Connecting"
+	default:
+		return "Offline"
+	}
+}
+
+func (a *desktopApp) backendStatusView() {
 	ui.Box().
 		Label(func() string {
 			return a.backendStatusLabel() + " · " + a.connDetail.Get()
@@ -151,14 +262,76 @@ func (a *desktopApp) backendStatusView() {
 		}).
 		Style(backendStatusStyle).
 		Children(func() {
-			ui.Box().Style(s.Dynamic(func() s.Attr {
-				return s.Of(s.Width(8), s.Height(8), s.Radius(999), s.Background(statusColor()), s.NoShrink(true))
-			}))
-			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
-				ui.Text(a.backendStatusLabel).Style(s.FontSize(12), s.FontWeight(s.Medium), s.SingleLine(true))
-				ui.Text(a.connDetail).Style(smallMutedStyle, s.SingleLine(true))
+			ui.Box().Style(statusDotStyle, s.Dynamic(func() s.Attr { return s.Background(a.backendStatusColor()) }))
+			ui.Text(a.backendShortStatus).Style(rem(12), s.TextColor(tokens.TextMuted), s.SingleLine(true), s.NoShrink(true))
+			ui.Show(func() bool { return a.modelLabel() != "" }, func() {
+				ui.Text("·").Style(smallFaintStyle, s.NoShrink(true))
+				ui.Text(a.modelLabel).Style(smallMutedStyle, s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
 			})
 		})
+}
+
+// statusBarView is the optional quiet bottom strip: backend state and
+// version on the left, the active model, token total, current project and
+// a way into Activity on the right.
+func (a *desktopApp) statusBarView() {
+	ui.Show(a.showStatusBar, func() {
+		ui.Row().Style(statusBarStyle).Label("Status bar").Children(func() {
+			ui.Box().Style(s.Width(6), s.Height(6), s.Radius(999), s.NoShrink(true),
+				s.Dynamic(func() s.Attr { return s.Background(a.backendStatusColor()) }))
+			ui.Text(a.backendShortStatus).Style(rem(11), s.TextColor(tokens.TextMuted), s.SingleLine(true))
+			ui.Show(func() bool { return a.health.Get().Version != "" }, func() {
+				ui.Text(func() string { return a.health.Get().Version }).Style(smallFaintStyle, s.SingleLine(true))
+			})
+			ui.Spacer()
+			ui.Show(func() bool { return a.modelLabel() != "" }, func() {
+				model := ui.ButtonBase().Label("Copy model name").Tooltip("Copy model name").OnClick(func() {
+					label := a.modelLabel()
+					mygo.Clipboard.WriteText(label)
+					a.showToastSuccess("Copied " + label)
+				}).Style(statusBarButtonStyle)
+				model.Children(func() {
+					iconGlyph(icons.sliders, 12)
+					ui.Text(a.modelLabel).Style(rem(11), s.TextColor(tokens.TextMuted), s.SingleLine(true))
+				})
+			})
+			ui.Show(func() bool { return a.activitySummary.Get().Token.Total > 0 }, func() {
+				ui.Text(func() string {
+					return fmt.Sprintf("%d tokens", a.activitySummary.Get().Token.Total)
+				}).Style(smallFaintStyle, s.SingleLine(true))
+			})
+			ui.Show(func() bool { return a.activeProjectName() != "" }, func() {
+				ui.Text(a.activeProjectName).Style(smallFaintStyle, s.SingleLine(true))
+			})
+			activity := ui.ButtonBase().Label("Open Activity").Tooltip("Open Activity").OnClick(func() {
+				if a.terminalOpen.Peek() {
+					a.closeTerminalOnly()
+				}
+				a.nav.Set("activity")
+			}).Style(statusBarButtonStyle)
+			activity.Children(func() {
+				iconGlyph(icons.activity, 12)
+				ui.Text("Activity").Style(rem(11), s.TextColor(tokens.TextMuted), s.SingleLine(true))
+			})
+		})
+	})
+}
+
+// activeProjectName is the display name of the open Data project, or "".
+func (a *desktopApp) activeProjectName() string {
+	id := a.activeProject.Get()
+	if id == "" {
+		return ""
+	}
+	for _, project := range a.projects.Get() {
+		if project.ID == id {
+			if project.Name != "" {
+				return project.Name
+			}
+			return project.ID
+		}
+	}
+	return id
 }
 
 func (a *desktopApp) connectionBanner() {
@@ -177,14 +350,9 @@ func (a *desktopApp) retryConnection() {
 	a.connect()
 }
 
-func (a *desktopApp) paletteView() {
-	command.Palette(a.pal, func() []command.Item { return a.commandItems() }, a.runCommand)
-}
-
 func (a *desktopApp) commandItems() []command.Item {
 	items := []command.Item{
 		{ID: "nav:chat", Title: "Chat", Detail: "Go to Chat", Keywords: "conversation timeline messages home"},
-		{ID: "nav:schedules", Title: "Schedules", Detail: "Go to Schedules", Keywords: "cron tasks reminders"},
 		{ID: "nav:search", Title: "Search", Detail: "Go to Search", Keywords: "history find messages"},
 		{ID: "nav:data", Title: "Data", Detail: "Go to Data", Keywords: "projects files pages"},
 		{ID: "nav:activity", Title: "Activity", Detail: "Go to Activity", Keywords: "logs tokens health"},

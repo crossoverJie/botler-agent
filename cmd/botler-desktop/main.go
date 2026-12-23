@@ -13,6 +13,11 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// titleBarHeight is the caption band of both windows: the title bar's own
+// controls and the page's top bar share the same height, as Mojian draws
+// both windows at 44.
+const titleBarHeight = 44
+
 func main() {
 	if len(os.Args) >= 3 && os.Args[1] == "desktop-helper" && os.Args[2] == "run" {
 		if err := runEmbeddedHelper(); err != nil {
@@ -22,26 +27,39 @@ func main() {
 		return
 	}
 
+	// A launch while Botler is already running hands its command line to
+	// that window and exits instead of opening a second app.
+	if !mygo.App.RequestSingleInstanceLock() {
+		return
+	}
+
 	profile, err := desktopclient.LoadProfile()
 	if err != nil {
 		log.Printf("[desktop] load profile failed, using defaults: %v", err)
 		profile = desktopclient.DefaultProfile()
 	}
 	app := newDesktopApp(profile)
+	mygo.App.OnSecondInstance(func(_ []string, _ string) {
+		mygo.RunOnMain(func() { app.showMainWindow() })
+	})
 	mygo.App.WhenReady(func() {
-		// Before the first window: Windows and Linux windows take the app
-		// icon when they are created.
+		// Before the first window: the saved appearance reaches the native
+		// side and Windows/Linux windows take the app icon as they are
+		// created.
+		applyAppearance(profile.Appearance)
 		if err := applyAppIcon(); err != nil {
 			log.Printf("[desktop] set app icon failed: %v", err)
 		}
 		app.win = mygo.NewWindow(mygo.WindowOptions{
-			Title:         "Botler",
-			Width:         profile.WindowWidth,
-			Height:        profile.WindowHeight,
-			MinWidth:      920,
-			MinHeight:     600,
-			TitleBarStyle: mygo.TitleBarHiddenInset,
-			Content:       ui.View(app.view),
+			Title:           "Botler",
+			Width:           profile.WindowWidth,
+			Height:          profile.WindowHeight,
+			MinWidth:        920,
+			MinHeight:       600,
+			TitleBarStyle:   mygo.TitleBarHiddenInset,
+			TitleBarHeight:  titleBarHeight,
+			BackgroundColor: windowBackground,
+			Content:         ui.View(app.view),
 		})
 		app.win.OnResize(func() {
 			if app.win == nil || app.win.IsDestroyed() {
@@ -109,13 +127,15 @@ func (a *desktopApp) openSettings() {
 		return
 	}
 	a.settingsWin = mygo.NewWindow(mygo.WindowOptions{
-		Title:         "Botler Settings",
-		Width:         820,
-		Height:        660,
-		MinWidth:      680,
-		MinHeight:     500,
-		TitleBarStyle: mygo.TitleBarHiddenInset,
-		Content:       ui.View(a.settingsView),
+		Title:           "Botler Settings",
+		Width:           820,
+		Height:          660,
+		MinWidth:        680,
+		MinHeight:       500,
+		TitleBarStyle:   mygo.TitleBarHiddenInset,
+		TitleBarHeight:  titleBarHeight,
+		BackgroundColor: windowBackground,
+		Content:         ui.View(a.settingsView),
 	})
 	a.settingsWin.OnClosed(func() { a.settingsWin = nil })
 }

@@ -107,7 +107,7 @@ func (a *desktopApp) startLocalAgent() {
 
 func (a *desktopApp) terminalView() {
 	ui.Show(func() bool { return a.terminalViewState() == "running" }, func() {
-		ui.Column().Style(pageColumn).Children(func() {
+		ui.Column().Key("terminal:running").Style(pageColumn, motionPage, pageEnter, pageExit).Children(func() {
 			ui.Row().Style(pageHeaderStyle, s.NoShrink(true)).Children(func() {
 				iconTextButton(icons.chevronLeft, "Back to Chat", a.closeAgentTab)
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
@@ -131,17 +131,17 @@ func (a *desktopApp) terminalView() {
 		})
 	})
 	ui.Show(func() bool { return a.terminalViewState() == "preparing" }, func() {
-		ui.Column().Style(pageColumn).Children(func() {
+		ui.Column().Key("terminal:preparing").Style(pageColumn, motionPage, pageEnter, pageExit).Children(func() {
 			emptyStateView(icons.terminal, "Preparing the local terminal...", "Loading the Ghostty terminal runtime.", "Close tab", a.closeAgentTab)
 		})
 	})
 	ui.Show(func() bool { return a.terminalViewState() == "error" }, func() {
-		ui.Column().Style(pageColumn).Children(func() {
+		ui.Column().Key("terminal:error").Style(pageColumn, motionPage, pageEnter, pageExit).Children(func() {
 			ui.Column().Style(emptyStateStyle).Children(func() {
 				ui.Box().Style(emptyIconWrap).Children(func() {
 					ui.Icon(icons.alert).Style(s.Width(22), s.Height(22), s.TextColor(s.Palette.Danger))
 				})
-				ui.Text("Could not start the local agent").Style(s.FontSize(16), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
+				ui.Text("Could not start the local agent").Style(rem(16), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
 				ui.Text(a.terminalError).Style(mutedTextStyle, s.TextAlign(s.Center), s.MaxWidth(440))
 				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 					ui.PrimaryButton("Retry").OnClick(a.runLocalAgent)
@@ -151,7 +151,7 @@ func (a *desktopApp) terminalView() {
 		})
 	})
 	ui.Show(func() bool { return a.terminalViewState() == "empty" }, func() {
-		ui.Column().Style(pageColumn).Children(func() {
+		ui.Column().Key("terminal:empty").Style(pageColumn, motionPage, pageEnter, pageExit).Children(func() {
 			emptyStateView(icons.terminal, "No local coding agent is running.", "", "Run Agent", a.runLocalAgent)
 		})
 	})

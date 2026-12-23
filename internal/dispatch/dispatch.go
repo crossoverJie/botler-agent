@@ -138,18 +138,20 @@ func appendVisibleTurn(sessionKey, message string, result *runner.Result, status
 		assistant = result.Log.ReplyText
 	}
 	assistant = trimSpace(assistant)
-	if assistant == "" {
+	if assistant == "" && len(result.Images) == 0 {
 		return
 	}
 	err := conversation.AppendTurnAtEpoch(sessionKey, conversation.Turn{
-		TS:        result.Log.StartedAt,
-		Project:   result.Log.Project,
-		Projects:  result.Log.Projects,
-		User:      message,
-		Assistant: assistant,
-		TaskID:    result.Log.TaskID,
-		Source:    result.Log.Source,
-		Status:    string(status),
+		TS:              result.Log.StartedAt,
+		Project:         result.Log.Project,
+		Projects:        result.Log.Projects,
+		User:            message,
+		UserImages:      result.SavedInboundImages,
+		Assistant:       assistant,
+		AssistantImages: result.Images,
+		TaskID:          result.Log.TaskID,
+		Source:          result.Log.Source,
+		Status:          string(status),
 	}, config.C().ConversationContextTurns, result.ConversationEpoch)
 	if err != nil {
 		if !errors.Is(err, conversation.ErrEpochChanged) {

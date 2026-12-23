@@ -1,6 +1,6 @@
 # Botler 桌面端 UI 实现方案
 
-状态：待实施。本文是 [`desktop-app.md`](./desktop-app.md) 在"原生桌面界面"
+状态：已实施（M0–M5）。本文是 [`desktop-app.md`](./desktop-app.md) 在"原生桌面界面"
 部分的实现级方案，覆盖视觉规范、布局修复、组件结构和实施顺序。
 
 ## 已确认的决策
@@ -12,8 +12,9 @@
 3. 升级 `github.com/egoist/mygo` 依赖，目标为当前 `main` 的最新提交
    （本地 `../mygo` 为 `26888ed3a`，`origin/main` 已到 `e4ecdefa0e78`，
    均包含 `v1.0.0-beta.14` 之后的滚动、Markdown 和 Tester 修复）。
-4. 主题色采用本文定义的中性蓝紫 accent，浅色 / 深色各一套，见"主题与
-   视觉 token"。
+4. 主题采用暖纸底 + 单一 sky 蓝 accent + 五色语义 lane（用户/Agent 节点、
+   项目 chip），参考 MyTwig 的配色；浅色 / 深色各一套，见"主题与视觉
+   token"。
 
 参考来源：
 
@@ -70,28 +71,62 @@ rect 为 `Y=768 H=29`，窗口高度 780，输入框被裁掉一半。
 
 | 语义 | 浅色 | 深色 | 用途 |
 |---|---|---|---|
-| Background | `#F4F5F8` | `#101014` | 窗口底色 |
-| 渐变起点 / 终点 | `#F8F9FC` → `#EBEEF4` | `#16171D` → `#0C0D11` | 根背景线性渐变 |
-| 顶部光晕 | `#FFFFFF` 55% | accent `#7B93FF` 8% | 右上角径向/线性淡光 |
-| Sidebar | `#ECEEF4` | `#141418` | 侧栏面板 |
-| Surface | `#FFFFFF` | `#1B1B21` | 卡片、输入框、控件 |
-| SurfaceHover | `rgba(0,0,0,0.04)` | `rgba(255,255,255,0.06)` | 悬停 |
-| SurfacePressed | `rgba(0,0,0,0.07)` | `rgba(255,255,255,0.10)` | 按下、选中底色 |
-| Border | `rgba(0,0,0,0.08)` | `rgba(255,255,255,0.08)` | 卡片/控件描边 |
-| BorderStrong | `rgba(0,0,0,0.14)` | `rgba(255,255,255,0.14)` | 强调描边、复选/单选 |
-| Text | `#1D1D1F` | `#ECECF0` | 正文 |
-| TextMuted | `#6E6E78` | `#A0A0AC` | 辅助说明、meta |
-| TextFaint | `#9A9AA5` | `#7C7C88` | 时间戳、提示 |
-| Accent | `#3D63E8` | `#7B93FF` | 主操作、焦点环、选中 |
-| AccentHover | `#3457CC` | `#93A6FF` | 主操作悬停 |
-| AccentPressed | `#2C4AB0` | `#697FF2` | 主操作按下 |
-| AccentText | `#FFFFFF` | `#0D1020` | accent 上的文字 |
-| Danger | `#D93A35` | `#FF6961` | 错误、失败状态 |
-| Warning | `#B7791F` | `#F0A33A` | 告警、连接中 |
-| Success | `#1F8F55` | `#4FD17A` | 已连接、完成 |
-| Selection | accent 18% | accent 25% | 文本选区 |
+| Background | `#F6F7F4` | `#0F1112` | 窗口底色（暖纸白） |
+| 渐变起点 / 终点 | `#FAFBF8` → `#ECEEE8` | `#171A1B` → `#0B0D0E` | 根背景线性渐变 |
+| 顶部光晕 | `#FFFFFF` 55% | accent `#6AAAF5` 8% | 右上角径向/线性淡光 |
+| Sidebar | `#ECEEE8` | `#141718` | 侧栏面板 |
+| Surface | `#FFFFFF` | `#171A1B` | 卡片、输入框、控件 |
+| SurfaceHover | `rgba(17,20,23,0.04)` | `rgba(255,255,255,0.06)` | 悬停 |
+| SurfacePressed | `rgba(17,20,23,0.07)` | `rgba(255,255,255,0.10)` | 按下、选中底色 |
+| Border | `rgba(17,20,23,0.10)` | `rgba(255,255,255,0.08)` | 卡片/控件描边 |
+| BorderStrong | `rgba(17,20,23,0.16)` | `rgba(255,255,255,0.14)` | 强调描边、复选/单选 |
+| Text | `#111417` | `#E6E9E6` | 正文 |
+| TextMuted | `#5D646C` | `#949B98` | 辅助说明、meta |
+| TextFaint | `#7A827E` | `#7C8480` | 时间戳、提示 |
+| Accent | `#2568BE` | `#6AAAF5` | 主操作、焦点环、选中 |
+| AccentHover | `#1E59A6` | `#85BCF8` | 主操作悬停 |
+| AccentPressed | `#184A8A` | `#5A9AE8` | 主操作按下 |
+| AccentText | `#FFFFFF` | `#0B1520` | accent 上的文字 |
+| Danger | `#D04545` | `#F06A6A` | 错误、失败状态 |
+| Warning | `#C08A14` | `#E7B445` | 告警、连接中 |
+| Success | `#1F9D73` | `#3FCF98` | 已连接、完成 |
+| Selection | `rgba(46,120,210,0.16)` | `rgba(106,170,245,0.22)` | 文本选区 |
 | Focus | 同 Accent | 同 Accent | 焦点环 |
 | 阴影 | `rgba(0,0,0,0.08)` | `rgba(0,0,0,0.35)` | 卡片/浮层轻阴影 |
+
+`Accent` 取 sky 蓝的深一档（`#2568BE`），白字对比度约 5.5；参考站的
+`#2E78D2` 作主按钮底时白字只有 4.44，低于正文 AA，因此只在 lane 色和
+描边/选中态里出现。
+
+**五色 lane**（`laneSky` / `laneJade` / `laneRose` / `laneOchre` /
+`laneViolet`，同样用 `s.LightDark` 定义，供语义着色使用，不做装饰）：
+
+| Lane | 浅色 | 深色 | 当前用途 |
+|---|---|---|---|
+| Sky | `#2E78D2` | `#6AAAF5` | 用户消息节点；cron 触发点；`read`/`history` 工具 chip；项目 chip |
+| Jade | `#1F9D73` | `#3FCF98` | Agent 消息节点（描边）、Success；interval 触发点；`run` 工具 chip；项目 chip |
+| Rose | `#D94A72` | `#F2769A` | `memory` 工具 chip；项目 chip（哈希落到该 lane 时） |
+| Ochre | `#C08A14` | `#E7B445` | Warning；at 触发点；`write`/`edit` 工具 chip；项目 chip |
+| Violet | `#7C5CD0` | `#A891F0` | once 触发点；`schedule` 工具 chip；项目 chip |
+
+每个 lane 另有一组配色（`lanePalettes`：实心圆点 `dot`、chip 文字、浅底、
+细边）。浅色文字比 lane 本色深一档、深色文字浅一档，保证 11px 文字在浅底
+上的对比度（最低约 4.5）。项目 chip 的颜色由项目名 FNV-1a 哈希对 5 取模
+决定（`projectLane`），同名项目跨会话稳定、不随排序变化。
+
+lane 色按以下语义落到各处，不做纯装饰：
+
+- Chat 时间线：用户/Agent 节点（sky/jade），轮次头项目 chip（哈希 lane）。
+- Search：结果里的项目 chip 使用同一哈希 lane。
+- Data：项目卡片的图标底与图标色使用项目的哈希 lane（`face`/`text`）。
+- Schedules：列表行按触发方式显示 lane 圆点（cron=sky、interval=jade、
+  at=ochre、once=violet）；运行历史状态文字按 `statusColor` 着色
+  （success/auto-fixed=Success，error/validation-failed=Danger，
+  unknown-project/duplicate=Warning，其余 TextMuted）。
+- Activity：任务状态文字同上；项目名以哈希 lane chip 显示；日志详情里的
+  工具调用以 chip 列出（`toolLane`：read/history=sky、write/edit=ochre、
+  run=jade、schedule=violet、memory=rose，出错时文字用 Danger，未知工具
+  保持中性 chip）。
 
 额外 token（`ui.Theme` 未覆盖的侧栏底色、TextFaint 等）使用
 `style.LightDark(light, dark)`。注意它的签名是
@@ -101,7 +136,7 @@ rect 为 `Y=768 H=29`，窗口高度 780，输入框被裁掉一半。
 
 `Sidebar` 不在 `ui.Theme` 中，且 `ui.Sidebar` 的默认 base style 使用
 `Palette.Surface`，需要在 `theme.go` 定义包级颜色
-`var sidebarBG = s.LightDark(s.Hex("#ECEEF4"), s.Hex("#141418"))`，并在
+`var sidebarBG = s.LightDark(s.Hex("#ECEEE8"), s.Hex("#141718"))`，并在
 侧栏容器上显式覆盖 `s.Background(sidebarBG)`（见 §3.2）。
 
 ### 2.2 形状、字体、间距
@@ -372,23 +407,41 @@ var chatMarkdownOptions = markdown.Options{
 ```
 
 - `messageRow` 保持 `markdown.Stream(message.text, message.done, &chatMarkdownOptions)`。
-- 可在 `md.Revealed()` 为 true 且消息完成后显示操作/meta，避免文字还在淡入
-  时布局跳动。
+- 回复消息完成且 `md.Revealed()` 为 true 后才显示复制按钮（通过
+  `ui.Watch` 把 `md.Revealed()` 同步到 `chatMessage.revealed`），避免文字
+  还在淡入时布局跳动。
 
 ## 5. Chat 视觉细节
 
-- 正文列：`MaxWidth(840)` 居中，左右安全边距 18；消息列表顶部/底部留白。
-- 日期分隔：今天 / 星期日期，用 `TextFaint` 小字居中，两侧留白（不加粗线）。
-- 用户消息：右对齐，`Surface` 卡片 + 1px `Border` + Radius 12，MaxWidth
-  680，`Selectable`；不显示头像。
-- Assistant 回复：左对齐文档流，无气泡背景；meta 行（渠道 · 项目 · 时间 ·
-  状态）在正文上方，`TextFaint` 11px；失败和取消使用 `Danger` 色状态标识，
-  不把状态文字混进 Markdown 正文（取消时保留 partial 文本 + 独立状态行）。
-- 流式中：`Thinking…` 改为带小圆点/轻微脉冲的状态行（复用 `Danger`/
-  `TextMuted` 之外的中性色），完成后消失。
+时间线方案（左轨时间刻度、轮次分组、日期轨等）详见
+[`chat-timeline-visual.md`](./chat-timeline-visual.md)。要点：
+
+- 正文列：`MaxWidth(840)` 居中，左右安全边距 18；左侧 56 DIP 时间轨：时间
+  用 11px `TextFaint` 等宽数字，只在轮次首条显示；节点用户为实心 sky
+  圆点、Assistant 为空心 jade 圆点；同一轮次内 1px `Border` 脊线连续，
+  跨轮次/跨天断开。
+- 日期分隔：`Today` / `Yesterday` / `Monday, Jan 2`，`TextFaint` 小字居中，
+  两侧 1px `Border` 短横线，后跟当日计数 `· N messages`；列表上方固定
+  26 DIP 日期轨，视口顶部看不到当日分隔时补显当天。
+- 轮次头：每轮只在首条消息上方出现一次，渠道图标 + 名称（Telegram /
+  WeChat / Desktop / CLI / Scheduler，未知渠道只显示名称）+ 项目 chip
+  （底色/描边/文字随项目名的 lane 色）；
+  时间只在左轨刻度出现，避免重复。
+- 用户消息：transcript 左对齐（与左轨对齐），`Surface` 卡片 + 1px `Border`
+  + Radius 12，MaxWidth 680，`Selectable`；不显示头像。
+- Assistant 回复：左对齐文档流，无气泡背景；失败和取消使用 `Danger` 色状态
+  标识，不把状态文字混进 Markdown 正文（取消时保留 partial 文本 + 独立状态行）。
+- 流式中：`Thinking…` 为带小圆点/轻微脉冲的状态行（中性色），完成后消失。
+- 消息操作：每条消息提供复制按钮（轮次首条在轮次头右侧，其余消息在正文
+  下方右侧；悬停或聚焦时显示，回复需完成且 Markdown 完全淡入后才显示，
+  复制成功显示 1.5s 对勾），可访问名称
+  `Copy message: <正文前 40 字>`。
+- 滚动：向上滚到顶自动加载更早一页（in-flight 去重、保持锚点），顶部
+  "Load older messages" 保留为兜底并显示加载中；离开底部后右下角出现
+  `↓ Jump to latest` 药丸，点击回到末尾并继续跟随流式回复。
 - 空状态：图标 + 标题 + 说明（区分归档未开启与暂无消息），居中于内容区。
-- 页面内不再重复放置标题栏（标题由全局工具栏显示）；"Load older" 为顶部
-  固定小条，不再占用列表滚动区。
+- 页面内不再重复放置标题栏（标题由全局工具栏显示）；每行提供可访问名称
+  （`09:24 Telegram, You: …`）。
 
 ## 6. 其余页面与 Settings
 
@@ -523,5 +576,7 @@ bundle `emptyState` 重名（旧 bundle 在本次改造中删除，见 §7）。
   整体替换为自绘侧栏）。
 - 新会话 / 会话列表（沿用 `desktop-app.md` 的统一时间轴模型）。
 - 把 `botler-home` 页面原生化，或不改动 WebUI 外壳结构。
+- 渠道筛选条：不同 IM（Telegram / WeChat / Desktop / CLI / Scheduler）
+  视为同一渠道，不提供按来源过滤/筛选。
 - 新增模型选择器交互（模型仅展示 provider/model chip，选择仍由后端配置
   决定）。

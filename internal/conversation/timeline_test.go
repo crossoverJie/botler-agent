@@ -75,3 +75,72 @@ func TestTimelineDerivesSourceFromArchiveHeader(t *testing.T) {
 		t.Fatalf("archive header source was not used: %+v", page.Items)
 	}
 }
+
+func TestTimelineKeepsImageOnlyUserTurns(t *testing.T) {
+	archiveTestConfig(t, true)
+	err := AppendTurn("desktop:dm:main", Turn{
+		TS: 1000, User: "", UserImages: []string{"cook/photos/a.png", "cook/photos/b.png"},
+		Assistant: "saved", TaskID: "t1", Source: "desktop", Status: "success",
+	}, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := TimelineBefore("", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != 2 {
+		t.Fatalf("items = %+v, want a user and an assistant item", page.Items)
+	}
+	if page.Items[0].Role != "user" || page.Items[0].Text != "" {
+		t.Fatalf("image-only user item = %+v", page.Items[0])
+	}
+	if len(page.Items[0].Images) != 2 || page.Items[0].Images[0] != "cook/photos/a.png" || page.Items[0].Images[1] != "cook/photos/b.png" {
+		t.Fatalf("user images = %v", page.Items[0].Images)
+	}
+}
+
+func TestNormalizeTurnKeepsSanitizedUserImages(t *testing.T) {
+	archiveTestConfig(t, true)
+	turn, ok := normalizeTurn(Turn{UserImages: []string{" cook/photos/a.png ", "", "cook/photos/a.png", "cook/photos/b.png"}})
+	if !ok {
+		t.Fatal("image-only turn must be kept")
+	}
+	if len(turn.UserImages) != 2 || turn.UserImages[0] != "cook/photos/a.png" || turn.UserImages[1] != "cook/photos/b.png" {
+		t.Fatalf("normalized images = %v", turn.UserImages)
+	}
+}
+
+func TestTimelineKeepsAssistantImages(t *testing.T) {
+	archiveTestConfig(t, true)
+	err := AppendTurn("desktop:dm:main", Turn{
+		TS: 1000, User: "画个图", Assistant: "", AssistantImages: []string{"/data/cook/chart.png", "https://example.com/a.png"},
+		TaskID: "t1", Source: "desktop", Status: "success",
+	}, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := TimelineBefore("", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != 2 {
+		t.Fatalf("items = %+v, want a user and an assistant item", page.Items)
+	}
+	reply := page.Items[1]
+	if reply.Role != "assistant" || reply.Text != "" || len(reply.Images) != 2 ||
+		reply.Images[0] != "/data/cook/chart.png" || reply.Images[1] != "https://example.com/a.png" {
+		t.Fatalf("assistant image item = %+v", reply)
+	}
+}
+
+func TestNormalizeTurnKeepsAssistantImages(t *testing.T) {
+	archiveTestConfig(t, true)
+	turn, ok := normalizeTurn(Turn{AssistantImages: []string{" /data/cook/chart.png ", "/data/cook/chart.png"}})
+	if !ok {
+		t.Fatal("image-only assistant turn must be kept")
+	}
+	if len(turn.AssistantImages) != 1 || turn.AssistantImages[0] != "/data/cook/chart.png" {
+		t.Fatalf("normalized assistant images = %v", turn.AssistantImages)
+	}
+}

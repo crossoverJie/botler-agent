@@ -27,6 +27,45 @@ func TestAppIconPNG(t *testing.T) {
 	}
 }
 
+// TestMacAppIconUsesIconGridMargins guards the macOS rendition against a
+// full-bleed drop: Dock and Cmd-Tab draw it beside icons that keep the
+// standard 1024-point grid, so it must carry the same transparent margin.
+func TestMacAppIconUsesIconGridMargins(t *testing.T) {
+	img, err := png.Decode(bytes.NewReader(appIconMac512))
+	if err != nil {
+		t.Fatalf("decode macOS icon: %v", err)
+	}
+	b := img.Bounds()
+	minX, minY, maxX, maxY := b.Max.X, b.Max.Y, -1, -1
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			if _, _, _, a := img.At(x, y).RGBA(); a > 0x7fff {
+				if x < minX {
+					minX = x
+				}
+				if y < minY {
+					minY = y
+				}
+				if x > maxX {
+					maxX = x
+				}
+				if y > maxY {
+					maxY = y
+				}
+			}
+		}
+	}
+	size := b.Dx()
+	inset := size / 10
+	if minX < inset-2 || minY < inset-2 || maxX > size-inset+1 || maxY > size-inset+1 {
+		t.Fatalf("macOS icon artwork = (%d,%d)-(%d,%d) in %dpx, want about %dpx transparent margin",
+			minX, minY, maxX, maxY, size, inset)
+	}
+	if _, _, _, a := img.At(b.Min.X, b.Min.Y).RGBA(); a != 0 {
+		t.Error("macOS icon corner should be transparent")
+	}
+}
+
 func TestUseEmbeddedAppIcon(t *testing.T) {
 	if !useEmbeddedAppIcon(false) {
 		t.Error("a plain binary has no icon of its own and needs the embedded one")
@@ -84,6 +123,9 @@ func TestMygoConfigNamesTheAppIcon(t *testing.T) {
 		Windows    struct {
 			Icon string `json:"icon"`
 		} `json:"windows"`
+		MacOS struct {
+			Icon string `json:"icon"`
+		} `json:"macos"`
 	}
 	if err := json.Unmarshal(raw, &config); err != nil {
 		t.Fatalf("parse mygo.json: %v", err)
@@ -119,5 +161,17 @@ func TestMygoConfigNamesTheAppIcon(t *testing.T) {
 	}
 	if entries := int(binary.LittleEndian.Uint16(ico[4:])); 6+16*entries > len(ico) {
 		t.Errorf("windows icon %q declares %d entries, more than its %d bytes hold", config.Windows.Icon, entries, len(ico))
+	}
+
+	if config.MacOS.Icon != "" {
+		macICNS, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(config.MacOS.Icon)))
+		if err != nil {
+			t.Fatalf("read macOS icon %q: %v", config.MacOS.Icon, err)
+		}
+		if !bytes.HasPrefix(macICNS, []byte("icns")) {
+			t.Fatalf("macOS icon %q is not an .icns file", config.MacOS.Icon)
+		}
+	} else {
+		t.Error("mygo.json should point macOS at the icon-grid .icns")
 	}
 }

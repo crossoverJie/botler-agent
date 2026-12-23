@@ -1,8 +1,25 @@
 package main
 
 import (
+	"strings"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+)
+
+// rem returns a font size that follows the system text scale, relative to
+// the default 13 DIP UI font, as MyGo's own widgets do.
+func rem(size float32) s.Attr {
+	return s.Dynamic(func() s.Attr { return s.FontSize(ui.Current().Theme().Rem(size / 13)) })
+}
+
+// Icon button sizes: extra small through large, with their glyph sizes.
+// The set mirrors Mojian's so icon-only affordances line up everywhere.
+const (
+	iconBtnXs, iconGlyphXs = 18, 12
+	iconBtnSm, iconGlyphSm = 22, 13
+	iconBtnMd, iconGlyphMd = 26, 16
+	iconBtnLg, iconGlyphLg = 30, 16
 )
 
 var (
@@ -10,46 +27,64 @@ var (
 	pageBody   = s.Of(s.Width(s.Fill), s.Grow(1), s.MinHeight(0))
 
 	pageHeaderStyle = s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(12), s.Padding(12, 18),
-		s.NoShrink(true), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border))
-	pageTitleStyle    = s.Of(s.FontSize(16), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
-	sectionTitleStyle = s.Of(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
-	mutedTextStyle    = s.Of(s.TextColor(s.Palette.TextMuted))
-	smallMutedStyle   = s.Of(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
-	smallFaintStyle   = s.Of(s.FontSize(11), s.TextColor(textFaint))
+		s.NoShrink(true), s.BorderWidth(0, 0, 1, 0), s.BorderColor(tokens.Divider))
+	pageTitleStyle    = s.Of(rem(16), s.FontWeight(s.Semibold), s.TextColor(tokens.Text))
+	sectionTitleStyle = s.Of(rem(13), s.FontWeight(s.Semibold), s.TextColor(tokens.Text))
+	mutedTextStyle    = s.Of(s.TextColor(tokens.TextMuted))
+	smallMutedStyle   = s.Of(rem(11), s.TextColor(tokens.TextMuted))
+	smallFaintStyle   = s.Of(rem(11), s.TextColor(textFaint))
+	sectionLabelStyle = s.Of(rem(10), s.FontWeight(s.Semibold), s.TextColor(textFaint))
 
-	cardBoxStyle = s.Of(s.Width(s.Fill), s.Padding(14), s.Gap(10), s.Radius(12),
-		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Shadow(cardShadow))
+	cardBoxStyle = s.Of(s.Width(s.Fill), s.Padding(14), s.Gap(10), s.Radius(10),
+		s.Background(tokens.Surface), s.BorderWidth(1), s.BorderColor(tokens.Border))
 	listRowStyle = s.Of(s.Width(s.Fill), s.Padding(10, 12), s.Gap(4), s.Radius(10),
-		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-		s.Hover(s.Background(s.Palette.SurfaceHover)))
+		s.Background(tokens.Surface), s.BorderWidth(1), s.BorderColor(tokens.Border),
+		s.Hover(s.Background(tokens.SurfaceHover)), motionColors)
 
-	fieldColumnStyle = s.Of(s.Width(s.Fill), s.Gap(4))
-	fieldLabelStyle  = s.Of(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.TextMuted))
-	fieldInputStyle  = s.Of(s.Width(s.Fill))
+	fieldInputStyle = s.Of(s.Width(s.Fill))
 
 	bannerStyle = s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Padding(8, 16),
-		s.Background(s.Palette.Surface), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border), s.NoShrink(true))
+		s.Background(tokens.Surface), s.BorderWidth(0, 0, 1, 0), s.BorderColor(tokens.Divider), s.NoShrink(true),
+		motionBanner, bannerEnter, bannerExit)
 
 	chipStyle = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(4), s.Padding(2, 8), s.Radius(999),
-		s.Background(s.Palette.SurfaceHover), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+		s.Background(tokens.SurfaceHover), s.BorderWidth(1), s.BorderColor(tokens.Border))
 
-	iconButtonStyle = s.Of(s.Width(30), s.Height(30), s.Padding(0), s.Radius(8), s.Background(s.Transparent), s.BorderWidth(0),
-		s.Hover(s.Background(s.Palette.SurfaceHover)), s.Pressed(s.Background(s.Palette.SurfacePressed)))
+	iconButtonStyle = s.Of(s.Width(iconBtnLg), s.Height(iconBtnLg), s.Padding(0), s.Radius(6), s.Background(s.Transparent), s.BorderWidth(0),
+		s.Hover(s.Background(tokens.SurfaceHover)), s.Pressed(s.Background(tokens.SurfacePressed)), motionColors)
+	toolbarButtonStyle   = s.Of(s.Height(30), s.Padding(0, 8), s.Gap(6), s.Radius(6), s.MinWidth(0), s.NoShrink(true), s.NoWrap(true), motionColors)
+	toolbarIconOnlyStyle = s.Of(s.Width(30), s.Padding(0))
+
+	// trackChipStyle is a quiet chip in the title bar's track: the backend
+	// status and model sit here without competing with the page title.
+	trackChipStyle = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6), s.Height(26), s.Padding(0, 10), s.Radius(999),
+		s.MinWidth(0))
+
+	// Form rows follow the native settings layout: a right-aligned label
+	// column, the control column beside it with an optional help line
+	// under the control, and nothing boxed in a card.
+	formRowStyle     = s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(16), s.Align(s.Start))
+	formLabelStyle   = s.Of(s.Width(132), s.NoShrink(true), s.Padding(4, 0, 0, 0), s.TextAlign(s.End), rem(13), s.FontWeight(s.Medium), s.TextColor(tokens.Text))
+	formControlStyle = s.Of(s.Grow(1), s.MaxWidth(380), s.MinWidth(0), s.Gap(5))
+	formHelpStyle    = s.Of(rem(11), s.TextColor(tokens.TextMuted), s.MaxWidth(380))
+
+	settingsGroupStyle      = s.Of(s.Width(s.Fill), s.Gap(14))
+	settingsGroupTitleStyle = s.Of(rem(15), s.FontWeight(s.Semibold), s.TextColor(tokens.Text))
+	settingsDividerStyle    = s.Of(s.Width(s.Fill), s.Height(1), s.Background(dividerLine))
 
 	loadOlderBar = s.Of(s.Width(s.Fill), s.Justify(s.Center), s.Padding(8))
 
 	emptyStateStyle = s.Of(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Align(s.Center), s.Justify(s.Center),
-		s.Gap(8), s.Padding(30), s.TextColor(s.Palette.TextMuted))
-	emptyIconWrap = s.Of(s.Width(44), s.Height(44), s.Radius(12), s.Align(s.Center), s.Justify(s.Center),
-		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+		s.Gap(8), s.Padding(30), s.TextColor(tokens.TextMuted))
+	emptyIconWrap = s.Of(s.Width(40), s.Height(40), s.Radius(10), s.Align(s.Center), s.Justify(s.Center),
+		s.Background(tokens.AccentSoft))
 )
 
 var pageTitles = map[string]string{
-	"chat":      "Chat",
-	"schedules": "Schedules",
-	"search":    "Search",
-	"data":      "Data",
-	"activity":  "Activity",
+	"chat":     "Chat",
+	"search":   "Search",
+	"data":     "Data",
+	"activity": "Activity",
 }
 
 func pageTitle(id string) string {
@@ -77,16 +112,9 @@ func card(body func()) ui.Element {
 	return el
 }
 
-func formField(label string, body func()) {
-	ui.Column().Style(fieldColumnStyle).Children(func() {
-		ui.Text(label).Style(fieldLabelStyle)
-		body()
-	})
-}
-
 func banner[V ui.StringValue](text V, actionLabel string, onAction func()) {
 	ui.Row().Style(bannerStyle).Children(func() {
-		ui.Icon(icons.alert).Style(s.Width(15), s.Height(15), s.TextColor(s.Palette.Warning), s.NoShrink(true))
+		ui.Icon(icons.alert).Style(s.Width(15), s.Height(15), s.TextColor(tokens.Warning), s.NoShrink(true))
 		ui.Text(text).Style(smallMutedStyle, s.Grow(1), s.MinWidth(0))
 		if actionLabel != "" {
 			ui.Button(actionLabel).OnClick(onAction)
@@ -94,15 +122,44 @@ func banner[V ui.StringValue](text V, actionLabel string, onAction func()) {
 	})
 }
 
+// sectionLabel is the quiet caption above a group of rows.
+func sectionLabel(title string) ui.Element {
+	return ui.Text(strings.ToUpper(title)).Style(sectionLabelStyle)
+}
+
 func emptyStateView[T ui.StringValue, V ui.StringValue](ico *ui.SVG, title T, description V, actionLabel string, onAction func()) {
-	ui.Column().Style(emptyStateStyle).Children(func() {
-		if ico != nil {
+	var mark func()
+	if ico != nil {
+		mark = func() {
 			ui.Box().Style(emptyIconWrap).Children(func() {
-				ui.Icon(ico).Style(s.Width(22), s.Height(22), s.TextColor(s.Palette.TextMuted))
+				ui.Icon(ico).Style(s.Width(20), s.Height(20), s.TextColor(tokens.Accent))
 			})
 		}
-		ui.Text(title).Style(s.FontSize(16), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
-		ui.Text(description).Style(mutedTextStyle, s.TextAlign(s.Center), s.MaxWidth(440))
+	}
+	emptyStateBody(mark, title, description, actionLabel, onAction)
+}
+
+// emptyStateMark is the empty state whose mark is a bitmap: the Botler
+// logo on the empty chat, in place of an icon glyph.
+func emptyStateMark[T ui.StringValue, V ui.StringValue](bitmap *ui.Bitmap, title T, description V, actionLabel string, onAction func()) {
+	var mark func()
+	if bitmap != nil {
+		mark = func() {
+			brandMark(bitmap, 64, 15).Label("Botler").Style(s.Shadow(cardShadow))
+		}
+	}
+	emptyStateBody(mark, title, description, actionLabel, onAction)
+}
+
+// emptyStateBody lays out the shared empty-state column: an optional mark
+// above the title, the description and an optional action.
+func emptyStateBody[T ui.StringValue, V ui.StringValue](mark func(), title T, description V, actionLabel string, onAction func()) {
+	ui.Column().Style(emptyStateStyle).Children(func() {
+		if mark != nil {
+			mark()
+		}
+		ui.Text(title).Style(rem(15), s.FontWeight(s.Semibold), s.TextColor(tokens.Text))
+		ui.Text(description).Style(rem(12), s.TextColor(tokens.TextMuted), s.TextAlign(s.Center), s.MaxWidth(440))
 		if actionLabel != "" {
 			ui.PrimaryButton(actionLabel).OnClick(onAction)
 		}
@@ -112,7 +169,17 @@ func emptyStateView[T ui.StringValue, V ui.StringValue](ico *ui.SVG, title T, de
 func chip[V ui.StringValue](label V) ui.Element {
 	el := ui.Box().Style(chipStyle)
 	el.Children(func() {
-		ui.Text(label).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+		ui.Text(label).Style(rem(11), s.TextColor(tokens.TextMuted), s.SingleLine(true))
+	})
+	return el
+}
+
+// laneChip draws a chip in a lane's colors, for a label that names an
+// identity or a kind of thing rather than an action.
+func laneChip(lane lanePalette, label string) ui.Element {
+	el := ui.Box().Style(chipStyle, s.Background(lane.face), s.BorderColor(lane.border))
+	el.Children(func() {
+		ui.Text(label).Style(rem(11), s.TextColor(lane.text), s.SingleLine(true))
 	})
 	return el
 }
@@ -121,10 +188,20 @@ func iconGlyph(ico *ui.SVG, size float32) ui.Element {
 	return ui.Icon(ico).Style(s.Width(size), s.Height(size))
 }
 
+// iconButton is a borderless icon button with a hover face. ButtonBase
+// carries keyboard focus, Enter/Space and the button role; only the look is
+// ours.
 func iconButton(ico *ui.SVG, label string, onClick func()) ui.Element {
-	el := ui.Button("").Label(label).Tooltip(label).OnClick(onClick).Style(iconButtonStyle)
+	return iconButtonSized(ico, label, onClick, iconBtnLg, iconGlyphLg)
+}
+
+func iconButtonSized(ico *ui.SVG, label string, onClick func(), size, glyph float32) ui.Element {
+	el := ui.ButtonBase().Label(label).Tooltip(label).OnClick(onClick).
+		Style(s.Of(s.Width(size), s.Height(size), s.Padding(0), s.Radius(6), s.Background(s.Transparent),
+			s.BorderWidth(0), s.NoShrink(true),
+			s.Hover(s.Background(tokens.SurfaceHover)), s.Pressed(s.Background(tokens.SurfacePressed)), motionColors))
 	el.Children(func() {
-		iconGlyph(ico, 16)
+		iconGlyph(ico, glyph)
 	})
 	return el
 }
@@ -132,7 +209,7 @@ func iconButton(ico *ui.SVG, label string, onClick func()) ui.Element {
 func iconMenuButton(ico *ui.SVG, label string, build func(m *ui.Menu)) ui.Element {
 	el := ui.Button("").Label(label).Tooltip(label).Style(iconButtonStyle)
 	el.Children(func() {
-		iconGlyph(ico, 16)
+		iconGlyph(ico, iconGlyphLg)
 	})
 	return el.PopoverMenuButton(build, ui.PopoverMenuButtonOptions{Placement: ui.Placement{Align: s.End}})
 }
@@ -153,4 +230,55 @@ func primaryIconButton(ico *ui.SVG, label string, onClick func()) ui.Element {
 		ui.Text(label).Style(s.NoWrap(true))
 	})
 	return el
+}
+
+// toolbarIconButton is a borderless icon button for a ui.Toolbar; the
+// toolbar gives it its hover face and this keeps its size and radius.
+func toolbarIconButton(ico *ui.SVG, label string, onClick func()) ui.Element {
+	el := ui.ButtonBase().Label(label).Tooltip(label).OnClick(onClick).Style(toolbarButtonStyle, toolbarIconOnlyStyle)
+	el.Children(func() { iconGlyph(ico, iconGlyphLg) })
+	return el
+}
+
+// toolbarTextButton is a borderless icon-and-label button for a
+// ui.Toolbar.
+func toolbarTextButton(ico *ui.SVG, label string, onClick func()) ui.Element {
+	el := ui.ButtonBase().Label(label).Tooltip(label).OnClick(onClick).Style(toolbarButtonStyle)
+	el.Children(func() {
+		iconGlyph(ico, 15)
+		ui.Text(label).Style(s.NoWrap(true))
+	})
+	return el
+}
+
+// formRow lays out one settings row: the label on the left, the control
+// and its help text on the right.
+func formRow(label string, body func()) {
+	ui.Row().Style(formRowStyle).Children(func() {
+		ui.Text(label).Style(formLabelStyle)
+		ui.Column().Style(formControlStyle).Children(body)
+	})
+}
+
+func formHelp[V ui.StringValue](text V) {
+	ui.Text(text).Style(formHelpStyle)
+}
+
+// settingsGroup is one section of the settings page: a title, an optional
+// description and the rows under it, separated by whitespace rather than
+// cards.
+func settingsGroup(title, description string, body func()) {
+	ui.Column().Style(settingsGroupStyle).Children(func() {
+		ui.Column().Style(s.Gap(3)).Children(func() {
+			ui.Text(title).Style(settingsGroupTitleStyle).Role(ui.RoleHeading).Level(2)
+			if description != "" {
+				ui.Text(description).Style(formHelpStyle, s.MaxWidth(620))
+			}
+		})
+		body()
+	})
+}
+
+func settingsSeparator() {
+	ui.Box().Style(settingsDividerStyle)
 }

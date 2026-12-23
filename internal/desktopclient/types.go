@@ -23,10 +23,12 @@ type TimelineItem struct {
 	CreatedAt int64  `json:"created_at"`
 	Role      string `json:"role"`
 	Text      string `json:"text"`
-	Source    string `json:"source,omitempty"`
-	Project   string `json:"project,omitempty"`
-	TaskID    string `json:"task_id,omitempty"`
-	Status    string `json:"status,omitempty"`
+	// Images are DATA_ROOT-relative paths of images sent with a user message.
+	Images  []string `json:"images,omitempty"`
+	Source  string   `json:"source,omitempty"`
+	Project string   `json:"project,omitempty"`
+	TaskID  string   `json:"task_id,omitempty"`
+	Status  string   `json:"status,omitempty"`
 }
 
 // TimelineResponse is one server page. Items are oldest-first.

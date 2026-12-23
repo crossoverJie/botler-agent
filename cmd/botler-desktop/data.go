@@ -37,8 +37,8 @@ func (s *httpServer) Close() {
 
 var (
 	dataGridStyle = s.Of(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Padding(18))
-	dataCardStyle = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Gap(8), s.Radius(12),
-		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Shadow(cardShadow),
+	dataCardStyle = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Gap(8), s.Radius(10),
+		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 		s.Hover(s.Background(s.Palette.SurfaceHover), s.BorderColor(s.Palette.BorderStrong)))
 	dataIconWrap = s.Of(s.Width(40), s.Height(40), s.Radius(10), s.Align(s.Center), s.Justify(s.Center),
 		s.Background(s.Palette.SurfaceHover))
@@ -62,7 +62,7 @@ func (a *desktopApp) prepareWebRules() {
 }
 
 func (a *desktopApp) dataView() {
-	ui.Column().Style(pageColumn).Children(func() {
+	ui.Column().Key("page:data").Style(pageColumn, motionPage, pageEnter, pageExit).Children(func() {
 		ui.Show(func() bool { return a.activeProject.Get() != "" }, a.projectView, a.dataHomeView)
 	})
 }
@@ -70,7 +70,12 @@ func (a *desktopApp) dataView() {
 func (a *desktopApp) dataHomeView() {
 	ui.Column().Style(pageColumn).Children(func() {
 		pageHeader("Data", a.profile.BotlerHomeDir, func() {
-			iconTextButton(icons.refresh, "Reload projects", a.loadProjectsLocal)
+			iconTextButton(icons.refresh, "Reload projects", func() {
+				a.loadProjectsLocal()
+				if a.projectError.Peek() == "" {
+					a.showToastSuccess("Projects reloaded")
+				}
+			})
 		})
 		ui.Show(func() bool { return a.projectError.Get() != "" }, func() {
 			banner(a.projectError, "", nil)
@@ -81,15 +86,16 @@ func (a *desktopApp) dataHomeView() {
 					"Set BOTLER_HOME_DIR in Settings or create projects.json in the local botler-home directory.", "", nil)
 			}, func() {
 				ui.GridView(a.projects, func(item homeProject) string { return item.ID }, func(item homeProject, _ ui.ListRow) {
+					lane := projectLane(item.ID)
 					ui.Column().Style(dataCardStyle).Children(func() {
-						ui.Box().Style(dataIconWrap).Children(func() {
+						ui.Box().Style(dataIconWrap, s.Background(lane.face)).Children(func() {
 							if item.Icon != "" {
-								ui.Text(item.Icon).Style(s.FontSize(20))
+								ui.Text(item.Icon).Style(rem(20))
 							} else {
-								iconGlyph(icons.grid, 20)
+								ui.Icon(icons.grid).Style(s.Width(20), s.Height(20), s.TextColor(lane.text))
 							}
 						})
-						ui.Text(item.Name).Style(s.FontSize(15), s.FontWeight(s.Semibold), s.SingleLine(true))
+						ui.Text(item.Name).Style(rem(15), s.FontWeight(s.Semibold), s.SingleLine(true))
 						ui.Text(item.Desc).Style(smallMutedStyle, s.MaxLines(2))
 						if item.URL != "" {
 							ui.Text("Opens in browser").Style(smallFaintStyle)
@@ -120,11 +126,12 @@ func (a *desktopApp) projectView() {
 		ui.Row().Style(pageHeaderStyle, s.NoShrink(true)).Children(func() {
 			iconTextButton(icons.chevronLeft, "Back to Data", func() { a.activeProject.Set("") })
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+				lane := projectLane(project.ID)
 				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 					if project.Icon != "" {
 						ui.Text(project.Icon)
 					} else {
-						iconGlyph(icons.grid, 17)
+						ui.Icon(icons.grid).Style(s.Width(17), s.Height(17), s.TextColor(lane.text))
 					}
 					ui.Text(project.Name).Style(pageTitleStyle).Style(s.SingleLine(true))
 				})
