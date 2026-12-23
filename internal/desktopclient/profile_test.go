@@ -23,19 +23,21 @@ func TestValidateRemoteEndpoint(t *testing.T) {
 
 func TestProfileRoundTrip(t *testing.T) {
 	t.Setenv("BOTLER_DESKTOP_CONFIG_DIR", t.TempDir())
-	if missing, err := LoadProfile(); err != nil || missing.BackendRole == "" {
+	if missing, err := LoadProfile(); err != nil || missing.Role != RoleServerLocal {
 		t.Fatalf("missing profile defaults = %+v, err = %v", missing, err)
 	}
 	if err := os.WriteFile(ProfilePath(), []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if defaulted, err := LoadProfile(); err != nil || defaulted.WindowWidth != 1180 ||
-		defaulted.WindowHeight != 780 || defaulted.BackendRole == "" || defaulted.Appearance != "system" {
+		defaulted.WindowHeight != 780 || defaulted.Role != RoleServerLocal || defaulted.Appearance != "system" {
 		t.Fatalf("empty profile must receive defaults: %+v, err=%v", defaulted, err)
 	}
 	profile := DefaultProfile()
-	profile.BackendRole = BackendRoleApp
+	profile.Role = RoleServerApp
 	profile.ExposeViaTailscale = true
+	profile.RemoteEndpoint = "botler-cj:8901"
+	profile.TailscaleClient = "botler-office"
 	profile.TailscaleNode = "botler-home"
 	profile.TailscaleOwner = "owner@example.com"
 	profile.DataRoot = "/tmp/data"
@@ -50,8 +52,9 @@ func TestProfileRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.BackendRole != BackendRoleApp || !got.ExposeViaTailscale ||
+	if got.Role != RoleServerApp || !got.ExposeViaTailscale ||
 		got.TailscaleNode != "botler-home" || got.TailscaleOwner != "owner@example.com" ||
+		got.RemoteEndpoint != "botler-cj:8901" || got.TailscaleClient != "botler-office" ||
 		got.DataRoot != "/tmp/data" || got.CodingAgent != "claude" || got.Appearance != "dark" || !got.ShowStatusBar || got.WindowWidth != 1300 {
 		t.Fatalf("profile round trip mismatch: %+v", got)
 	}
@@ -66,6 +69,38 @@ func TestProfileRoundTrip(t *testing.T) {
 	}
 	if len(found) != 3 {
 		t.Fatalf("helper env missing tsnet values: %v", env)
+	}
+}
+
+func TestHelperEnvOnlyExposesTailscaleInServerAppRole(t *testing.T) {
+	t.Setenv("BOTLER_CONFIG_DIR", t.TempDir())
+	for _, role := range []string{RoleServerLocal, RoleClient} {
+		profile := DefaultProfile()
+		profile.Role = role
+		profile.ExposeViaTailscale = true
+		enabled := false
+		for _, item := range profile.HelperEnv() {
+			if item == "DESKTOP_TSNET_ENABLED=1" {
+				enabled = true
+			}
+		}
+		if enabled {
+			t.Fatalf("role %s must not enable helper tsnet exposure", role)
+		}
+	}
+}
+
+func TestUnknownRoleFallsBackToLocalServer(t *testing.T) {
+	t.Setenv("BOTLER_DESKTOP_CONFIG_DIR", t.TempDir())
+	if err := os.WriteFile(ProfilePath(), []byte(`{"role":"legacy-connect"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	profile, err := LoadProfile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if profile.Role != RoleServerLocal {
+		t.Fatalf("role = %q, want %q", profile.Role, RoleServerLocal)
 	}
 }
 

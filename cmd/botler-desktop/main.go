@@ -141,7 +141,7 @@ func (a *desktopApp) openSettings() {
 }
 
 func (a *desktopApp) shutdown() {
-	if a.profile.BackendRole == desktopclient.BackendRoleApp {
+	if a.profile.Role == desktopclient.RoleServerApp {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		_, _ = desktophelper.StopAt(ctx, a.profile.RuntimeFile)
 		cancel()

@@ -26,7 +26,7 @@ type RemoteConnector struct {
 // that node. The endpoint must be a MagicDNS hostname and port; raw URLs and IPs are rejected.
 func ConnectRemote(ctx context.Context, profile Profile, onLoginURL func(string)) (*RemoteConnector, error) {
 	if err := ValidateRemoteEndpoint(profile.RemoteEndpoint); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("invalid server endpoint %q: use a MagicDNS host:port or botler:// link", profile.RemoteEndpoint)
 	}
 	endpoint := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(profile.RemoteEndpoint), "botler://"))
 	host, port, err := splitHostPort(endpoint)

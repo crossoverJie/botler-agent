@@ -176,10 +176,10 @@ type desktopApp struct {
 	sfAppearance     *ui.Signal[string]
 	showStatusBar    *ui.Signal[bool]
 	tailscaleURL     *ui.Signal[string]
+	tailscaleInfo    *ui.Signal[string]
+	connectionInfo   *ui.Signal[string]
 	sfRole           *ui.Signal[string]
-	sfLocation       *ui.Signal[string]
 	sfExpose         *ui.Signal[bool]
-	sfConnectTS      *ui.Signal[bool]
 	sfEndpoint       *ui.Signal[string]
 	sfTSNode         *ui.Signal[string]
 	sfTSClient       *ui.Signal[string]
@@ -273,33 +273,32 @@ func newDesktopApp(profile desktopclient.Profile) *desktopApp {
 		sfAppearance:        signal(normalizeAppearance(profile.Appearance)),
 		showStatusBar:       signal(profile.ShowStatusBar),
 		tailscaleURL:        signal(""),
-		sfRole:              signal(profile.BackendRole),
-		sfLocation:          signal(profile.BackendLocation),
+		tailscaleInfo:       signal(""),
+		connectionInfo:      signal(""),
+		sfRole:              signal(profile.Role),
 		sfExpose:            signal(profile.ExposeViaTailscale),
-		sfConnectTS: signal(profile.ConnectViaTailscale ||
-			profile.BackendLocation == desktopclient.BackendLocationRemote),
-		sfEndpoint:      signal(profile.RemoteEndpoint),
-		sfTSNode:        signal(profile.TailscaleNode),
-		sfTSClient:      signal(profile.TailscaleClient),
-		sfTSOwner:       signal(profile.TailscaleOwner),
-		sfHelperBinary:  signal(profile.HelperBinary),
-		sfDataRoot:      signal(profile.DataRoot),
-		sfConfigDir:     signal(profile.ConfigDir),
-		sfHomeDir:       signal(profile.BotlerHomeDir),
-		sfCodingAgent:   signal(profile.CodingAgent),
-		sfOpenAtLogin:   signal(profile.OpenAtLogin),
-		sfSystemPrompt:  signal(""),
-		sfBackups:       valueSignal([]control.BackupEntry{}),
-		sfPairQR:        signal[*ui.Bitmap](nil),
-		sfPairState:     signal("idle"),
-		sfWeChat:        valueSignal(desktopclient.WeChatStatus{}),
-		sfBackend:       valueSignal(desktopclient.Settings{}),
-		terminalOpen:    signal(false),
-		terminalExited:  signal(false),
-		terminalTitle:   signal("Local coding agent"),
-		terminalPrepare: signal(false),
-		terminalError:   signal(""),
-		toast:           signal(toastState{}),
+		sfEndpoint:          signal(profile.RemoteEndpoint),
+		sfTSNode:            signal(profile.TailscaleNode),
+		sfTSClient:          signal(profile.TailscaleClient),
+		sfTSOwner:           signal(profile.TailscaleOwner),
+		sfHelperBinary:      signal(profile.HelperBinary),
+		sfDataRoot:          signal(profile.DataRoot),
+		sfConfigDir:         signal(profile.ConfigDir),
+		sfHomeDir:           signal(profile.BotlerHomeDir),
+		sfCodingAgent:       signal(profile.CodingAgent),
+		sfOpenAtLogin:       signal(profile.OpenAtLogin),
+		sfSystemPrompt:      signal(""),
+		sfBackups:           valueSignal([]control.BackupEntry{}),
+		sfPairQR:            signal[*ui.Bitmap](nil),
+		sfPairState:         signal("idle"),
+		sfWeChat:            valueSignal(desktopclient.WeChatStatus{}),
+		sfBackend:           valueSignal(desktopclient.Settings{}),
+		terminalOpen:        signal(false),
+		terminalExited:      signal(false),
+		terminalTitle:       signal("Local coding agent"),
+		terminalPrepare:     signal(false),
+		terminalError:       signal(""),
+		toast:               signal(toastState{}),
 	}
 	app.pal.Label = "Commands"
 	return app
@@ -308,7 +307,7 @@ func newDesktopApp(profile desktopclient.Profile) *desktopApp {
 func (a *desktopApp) bootstrap() {
 	a.loadCachedTimeline()
 	a.loadProjectsLocal()
-	if a.profile.BackendRole == desktopclient.BackendRoleApp {
+	if a.profile.Role == desktopclient.RoleServerApp {
 		a.startBackend()
 		return
 	}
@@ -442,17 +441,8 @@ func (a *desktopApp) profileFromSignals() desktopclient.Profile {
 	profile := a.profile
 	profile.Appearance = normalizeAppearance(a.sfAppearance.Get())
 	profile.ShowStatusBar = a.showStatusBar.Get()
-	profile.BackendRole = a.sfRole.Get()
-	profile.BackendLocation = a.sfLocation.Get()
+	profile.Role = a.sfRole.Get()
 	profile.ExposeViaTailscale = a.sfExpose.Get()
-	profile.ConnectViaTailscale = a.sfConnectTS.Get()
-	if profile.BackendRole == desktopclient.BackendRoleConnect {
-		if profile.ConnectViaTailscale {
-			profile.BackendLocation = desktopclient.BackendLocationRemote
-		} else {
-			profile.BackendLocation = desktopclient.BackendLocationLocal
-		}
-	}
 	profile.RemoteEndpoint = strings.TrimSpace(a.sfEndpoint.Get())
 	profile.TailscaleNode = strings.TrimSpace(a.sfTSNode.Get())
 	profile.TailscaleClient = strings.TrimSpace(a.sfTSClient.Get())
@@ -485,7 +475,8 @@ func (a *desktopApp) applyProfile(reconnect bool) {
 		a.setSettingsStatus("Saved")
 	}
 	if reconnect {
-		if profile.BackendRole == desktopclient.BackendRoleApp {
+		a.connectionInfo.Set("")
+		if profile.Role == desktopclient.RoleServerApp {
 			a.startBackend()
 		} else {
 			a.connect()

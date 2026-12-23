@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/crossoverJie/botler-agent/internal/desktopclient"
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -280,7 +281,7 @@ func (a *desktopApp) connectionBanner() {
 }
 
 func (a *desktopApp) retryConnection() {
-	if a.profile.BackendRole == "app" {
+	if a.profile.Role == desktopclient.RoleServerApp {
 		a.startBackend()
 		return
 	}

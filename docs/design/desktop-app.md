@@ -123,12 +123,12 @@ Settings 中显式选择后端角色：
 
 常见组合：
 
-| 场景 | 后端角色 | 后端位置 | 连接方式 |
+| 场景 | Desktop role | 后端位置 | 连接方式 |
 |---|---|---|---|
-| 公司使用 | 连接已有后端 | 家里的 Botler | 通过 `tsnet` 连接；远程访问必须启用 |
-| 家里 Docker | 连接已有后端 | 本机 Docker | loopback `127.0.0.1:port`；不需要 Tailscale |
-| 家里 App 后端 | 本 App 运行后端 | 本地 helper | 直接使用本机 loopback；Tailscale 可选 |
-| 本地开发测试 | 本 App 运行后端 | 本地 helper | loopback；完全不启用 Tailscale |
+| 公司使用 | `Pure client` | 家里的 Botler | 通过 `tsnet` 连接；必须配置 Tailscale |
+| 家里 Docker | `Server · Backend on this computer (Docker / CLI)` | 本机 Docker / CLI | loopback `127.0.0.1:port`；Tailscale 在 Docker 内配置 |
+| 家里 App 后端 | `Server · Run backend in this app` | 本地 helper | 直接使用本机 loopback；Tailscale 可选（本页配置） |
+| 本地开发测试 | `Server · Run backend in this app` | 本地 helper | loopback；完全不启用 Tailscale |
 
 “离线”和“重连中”是选定后端后的连接状态，不是角色或部署模式。后端
 不可达时，对话发送禁用，最近缓存、`botler-home` 和本地编码 Agent
@@ -139,10 +139,11 @@ Settings 中显式选择后端角色：
 后端角色由用户在 Settings 中显式选择，应用不通过扫描 Docker 或其他
 进程推断角色。
 
-- 连接已有后端：App 只使用本机 loopback 端点或远程 `tsnet` 节点，不尝试
-  启动 helper。
-- 本 App 运行后端：helper 使用配置目录下的单实例 lock 文件，通过本地端点
-  探活，避免同一 profile 重复启动。
+- `Server · Backend on this computer (Docker / CLI)`：App 只使用本机 loopback
+  端点，不尝试启动 helper，也不配置 Tailscale。
+- `Server · Run backend in this app`：helper 使用配置目录下的单实例 lock 文件，
+  通过本地端点探活，避免同一 profile 重复启动；Tailscale 暴露在 App 内配置。
+- `Pure client`：App 不运行后端，只通过内嵌 `tsnet` 节点连接远程后端。
 - 从一种角色切换到另一种角色前，由用户按部署步骤停止当前后端，再启动
   新的后端。切换不自动执行 `docker stop` 或杀死进程。
 
@@ -170,17 +171,20 @@ Tailscale 不决定后端角色。同一台机器上的 App 与后端通过 loop
 - 无人值守的后端可以使用已保存的节点状态，也可以使用 auth key 完成
   首次注册。
 
-设置界面把 Tailscale 作为独立开关：
+Settings 中的 Tailscale 页面按 Desktop role 自适应：
 
-- 选择“本 App 运行后端”时可以开启 `Expose via Tailscale`，显示节点名，
-  并生成一个可复制的客户端连接链接，包含后端节点的 MagicDNS 地址和
-  端口。链接不包含 bearer token，也不作为远程鉴权凭据。
-- 选择“连接已有后端”时可以开启 `Connect via Tailscale`，完成自己的节点
-  授权，然后导入链接或选择已有服务器节点。
+- `Server · Run backend in this app`：可以开启 `Expose via Tailscale`，配置节点名
+  和 Owner login，显示 Tailscale 登录链接/状态，并生成一个可复制的客户端连接
+  链接，包含后端节点的 MagicDNS 地址和端口。链接不包含 bearer token，也不作为
+  远程鉴权凭据。
+- `Server · Backend on this computer (Docker / CLI)`：Tailscale 配置区被禁用，
+  只显示提示和 Docker 环境变量模板；远程暴露需要在 Docker 容器内配置
+  `DESKTOP_TSNET_*`。本机测试只走 loopback，并显示实际连接的 runtime URL。
+- `Pure client`：必须配置 Tailscale，填写 Client node name 和 Server endpoint，
+  在 Tailscale 页完成节点授权和连接测试；测试结果会显示实际连接的 MagicDNS
+  地址和端口。
 - 客户端连接链接只用于传递连接配置，不会授予 tailnet 成员身份。客户端
   节点仍要独立登录/注册，并由服务端通过 `WhoIs` 确认 owner 身份。
-- 不开启 Tailscale 时，`Connect to existing backend` 只允许连接同一台
-  机器上的 loopback listener；远程连接不可用。
 
 同一个 HTTP API 只通过两个 listener 暴露：
 

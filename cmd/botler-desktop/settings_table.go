@@ -124,10 +124,20 @@ func (r settingRow) label() string {
 // settingsSections declares every settings page from the live state of the
 // app. It is the one table the page renderer and the search index share.
 func settingsSections(a *desktopApp) []settingSection {
-	isApp := func() bool { return a.sfRole.Get() == desktopclient.BackendRoleApp }
-	isConnect := func() bool { return a.sfRole.Get() != desktopclient.BackendRoleApp }
-	exposed := func() bool { return isApp() && a.sfExpose.Get() }
-	remote := func() bool { return isConnect() && a.sfConnectTS.Get() }
+	isServerApp := func() bool { return a.sfRole.Get() == desktopclient.RoleServerApp }
+	isServerLocal := func() bool { return a.sfRole.Get() == desktopclient.RoleServerLocal }
+	isClient := func() bool { return a.sfRole.Get() == desktopclient.RoleClient }
+	exposed := func() bool { return isServerApp() && a.sfExpose.Get() }
+	roleHelp := func() string {
+		switch a.sfRole.Get() {
+		case desktopclient.RoleServerApp:
+			return "This app runs the backend helper. Tailscale exposure for that backend is configured under Tailscale."
+		case desktopclient.RoleServerLocal:
+			return "This app connects to an existing backend on this computer (Docker or CLI) over loopback. Tailscale is not configured here; configure it inside Docker if other computers need access."
+		default:
+			return "Pure client requires Tailscale. Configure the client node name and server endpoint under Tailscale, then test the connection there."
+		}
+	}
 
 	return []settingSection{
 		{
@@ -162,37 +172,44 @@ func settingsSections(a *desktopApp) []settingSection {
 		{
 			Category: "backend",
 			Title:    "Backend role",
-			Detail:   "The backend owns channels, memory, schedules and model credentials. The desktop app is always a client.",
+			Detail:   "Choose what this app is: it can run the backend, use a backend on this computer, or be a pure remote client.",
 			Rows: []settingRow{
 				{
 					ID: "backend-role", Title: "Role", Label: "Backend role",
 					Kind:    settingSelect,
 					Signal:  a.sfRole,
-					Options: []string{desktopclient.BackendRoleApp, desktopclient.BackendRoleConnect},
+					Options: []string{desktopclient.RoleServerApp, desktopclient.RoleServerLocal, desktopclient.RoleClient},
 					OptionName: func(value string) string {
-						if value == desktopclient.BackendRoleApp {
-							return "Run backend in this app"
+						switch value {
+						case desktopclient.RoleServerApp:
+							return "Server · Run backend in this app"
+						case desktopclient.RoleServerLocal:
+							return "Server · Backend on this computer (Docker / CLI)"
+						case desktopclient.RoleClient:
+							return "Pure client"
+						default:
+							return value
 						}
-						return "Connect to existing backend"
 					},
+					HelpFn: roleHelp,
 				},
 				{
 					ID: "open-at-login", Title: "At login", Label: "Open Botler at login",
 					Kind: settingToggle, Bool: a.sfOpenAtLogin,
 					Help: "Open the app and its backend when you sign in to this computer.",
-					Show: isApp,
+					Show: isServerApp,
 				},
 				{
 					ID: "helper-binary", Title: "Helper binary", Label: "Optional external helper binary",
 					Kind: settingText, Signal: a.sfHelperBinary, Placeholder: "Bundled helper when empty",
 					Help: "Leave empty to use the backend helper built into this app. Set a path only to run another botler binary.",
-					Show: isApp,
+					Show: isServerApp,
 				},
 				{
 					ID: "backend-controls", Title: "Backend",
 					Kind: settingAction,
 					Help: "The App starts a detached helper using the configured paths and the single-instance lock.",
-					Show: isApp,
+					Show: isServerApp,
 					Buttons: []settingButton{
 						{Label: "Start backend", Primary: true, Disabled: a.backendActive, Action: func() { a.applyProfile(false); a.startBackend() }},
 						{Label: "Stop backend", Disabled: func() bool { return !a.isOnline() }, Action: a.stopBackend},
@@ -200,22 +217,36 @@ func settingsSections(a *desktopApp) []settingSection {
 					},
 				},
 				{
-					ID: "tailscale-connect", Title: "Tailscale", Label: "Connect to a remote backend via Tailscale",
-					Kind: settingToggle, Bool: a.sfConnectTS,
-					HelpFn: func() string {
-						if a.sfConnectTS.Get() {
-							return "Remote access uses an embedded tsnet node and Tailscale MagicDNS."
-						}
-						return "Local access uses 127.0.0.1 and the owner-only runtime file token."
+					ID: "server-app-check", Title: "Backend connection",
+					Kind: settingAction,
+					Help: "Checks the backend helper this app started over local loopback. Tailscale is not used for this check.",
+					Show: isServerApp,
+					Buttons: []settingButton{
+						{Label: "Check backend", Action: func() { a.applyProfile(false); a.connect() }},
 					},
-					Show: isConnect,
 				},
 				{
-					ID: "test-connection", Title: "Connection",
+					ID: "local-backend-test", Title: "Local backend",
 					Kind: settingAction,
-					Show: isConnect,
+					Help: "Tests the backend on this computer over loopback through this profile's runtime file. Tailscale is not used.",
+					Show: isServerLocal,
 					Buttons: []settingButton{
-						{Label: "Test connection", Primary: true, Action: func() { a.applyProfile(false); a.connect() }},
+						{Label: "Test local backend", Primary: true, Action: func() { a.applyProfile(false); a.connect() }},
+					},
+				},
+				{
+					ID: "backend-connection-info", Title: "Connection",
+					Kind: settingInfo,
+					Show: func() bool { return !isClient() && a.connectionInfo.Get() != "" },
+					Info: func() string { return a.connectionInfo.Get() },
+				},
+				{
+					ID: "client-remote-access", Title: "Remote access",
+					Kind: settingAction,
+					Help: "Pure client uses Tailscale. Configure the client node name and server endpoint under Tailscale.",
+					Show: isClient,
+					Buttons: []settingButton{
+						{Label: "Open Tailscale settings", Primary: true, Action: func() { a.settingsCategory.Set("tailscale") }},
 					},
 				},
 			},
@@ -223,7 +254,7 @@ func settingsSections(a *desktopApp) []settingSection {
 		{
 			Category: "tailscale",
 			Title:    "Tailscale transport",
-			Detail:   "Tailscale is independent from the backend role. Loopback never requires Tailscale.",
+			Detail:   "Tailscale is only for cross-machine access. The Backend role decides whether this page exposes a backend, connects to one, or explains where Tailscale is configured.",
 			Rows: []settingRow{
 				{
 					ID: "tailscale-expose", Title: "Expose", Label: "Expose via Tailscale",
@@ -232,19 +263,29 @@ func settingsSections(a *desktopApp) []settingSection {
 						if !a.sfExpose.Get() {
 							return "The helper remains loopback-only."
 						}
-						return ""
+						return "Exposes this app's backend helper to your tailnet. Remote clients must sign in with the Owner login."
 					},
-					Show: isApp,
+					Show: isServerApp,
 				},
 				{
 					ID: "tailscale-node", Title: "Node name", Label: "Node name",
 					Kind: settingText, Signal: a.sfTSNode, Placeholder: "botler-me",
+					Help: "MagicDNS node name for this backend on the tailnet.",
 					Show: exposed,
 				},
 				{
 					ID: "tailscale-owner", Title: "Owner login", Label: "Allowed owner login",
 					Kind: settingText, Signal: a.sfTSOwner, Placeholder: "you@example.com",
+					Help: "Tailscale login name allowed to connect. Tagged devices and other accounts are rejected.",
 					Show: exposed,
+				},
+				{
+					ID: "tailscale-status", Title: "Tailscale status",
+					Kind: settingInfo,
+					Show: func() bool {
+						return (isServerApp() && exposed()) || (isServerLocal() && a.tailscaleInfo.Get() != "")
+					},
+					Info: func() string { return a.tailscaleInfo.Get() },
 				},
 				{
 					ID: "tailscale-client-link", Title: "Client link",
@@ -265,26 +306,61 @@ func settingsSections(a *desktopApp) []settingSection {
 					}},
 				},
 				{
-					ID: "tailscale-client-connect", Title: "Connect", Label: "Connect via Tailscale",
-					Kind: settingToggle, Bool: a.sfConnectTS,
-					HelpFn: func() string {
-						if !a.sfConnectTS.Get() {
-							return "Local connections use the loopback runtime file only."
-						}
-						return ""
+					ID: "tailscale-server-local-note", Title: "",
+					Kind: settingInfo, Wide: true,
+					Show: isServerLocal,
+					Info: func() string {
+						return "Tailscale is disabled in this app because the backend runs outside it (Docker or CLI). This app connects to the local backend over loopback. To let remote clients connect, configure Tailscale inside the Docker container and restart it."
 					},
-					Show: isConnect,
+				},
+				{
+					ID: "tailscale-docker-env", Title: "Docker Tailscale setup",
+					Kind: settingAction,
+					Help: "Required container environment: DESKTOP_TSNET_ENABLED=1, DESKTOP_TSNET_HOSTNAME=<node>, DESKTOP_TSNET_OWNER=<your Tailscale login>. Keep /config mounted so the tsnet state persists.",
+					Show: isServerLocal,
+					Buttons: []settingButton{{
+						Label: "Copy Docker env",
+						Action: func() {
+							snippet := "DESKTOP_TSNET_ENABLED=1\nDESKTOP_TSNET_HOSTNAME=botler-me\nDESKTOP_TSNET_OWNER=you@example.com\n"
+							mygo.Clipboard.WriteText(snippet)
+							a.setSettingsStatus("Copied Docker Tailscale env template")
+						},
+					}},
+				},
+				{
+					ID: "tailscale-client-note", Title: "",
+					Kind: settingInfo, Wide: true,
+					Show: isClient,
+					Info: func() string {
+						return "Pure client connects through an embedded tsnet node and Tailscale MagicDNS. The first connection opens a Login link; sign in with the same Tailscale account as the server Owner login."
+					},
 				},
 				{
 					ID: "tailscale-client-node", Title: "Client node", Label: "Client node name",
 					Kind: settingText, Signal: a.sfTSClient, Placeholder: "botler-desktop",
-					Show: remote,
+					Help: "Node name shown in your tailnet. Keep it unique per computer.",
+					Show: isClient,
 				},
 				{
 					ID: "tailscale-endpoint", Title: "Server endpoint", Label: "Server endpoint or connection link",
-					Kind: settingText, Signal: a.sfEndpoint, Placeholder: "botler-me:8901",
-					Help: "Host:port or a botler:// connection link.",
-					Show: remote,
+					Kind: settingText, Signal: a.sfEndpoint, Placeholder: "botler-cj:8901",
+					Help: "MagicDNS host:port or a botler:// connection link. Raw IPs and URLs are not accepted.",
+					Show: isClient,
+				},
+				{
+					ID: "tailscale-client-test", Title: "Remote connection",
+					Kind: settingAction,
+					Help: "Tests the server endpoint through the embedded tsnet node and MagicDNS. The client must sign in with the same Tailscale account as the server Owner login.",
+					Show: isClient,
+					Buttons: []settingButton{
+						{Label: "Test connection", Primary: true, Action: func() { a.applyProfile(false); a.connect() }},
+					},
+				},
+				{
+					ID: "tailscale-connection-info", Title: "Connection",
+					Kind: settingInfo,
+					Show: func() bool { return isClient() && a.connectionInfo.Get() != "" },
+					Info: func() string { return a.connectionInfo.Get() },
 				},
 				{
 					ID: "tailscale-login-link", Title: "Login link",

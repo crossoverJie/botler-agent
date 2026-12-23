@@ -45,6 +45,9 @@ func (a *desktopApp) startBackend() {
 	}
 	a.setConnectionState("Connecting", "Starting App backend")
 	profile := a.profile
+	if profile.Role == desktopclient.RoleServerApp && profile.ExposeViaTailscale {
+		a.tailscaleInfo.Set("Starting Tailscale…")
+	}
 	go func() {
 		status, err := desktophelper.Start(a.rootCtx, desktophelper.StartOptions{
 			Binary:      binary,
@@ -53,7 +56,7 @@ func (a *desktopApp) startBackend() {
 			RuntimeFile: profile.RuntimeFile,
 			Wait:        20 * time.Second,
 		})
-		a.win.Update(func() {
+		a.postMain(func() {
 			if err != nil {
 				message := "Start failed: " + err.Error()
 				a.setSettingsStatus(message)
@@ -61,19 +64,27 @@ func (a *desktopApp) startBackend() {
 				return
 			}
 			a.setSettingsStatus("Backend running")
-			if status.Info != nil && status.Info.TSNetAuthURL != "" {
-				a.tailscaleURL.Set(status.Info.TSNetAuthURL)
+			if status.Info != nil {
+				switch {
+				case status.Info.TSNetAuthURL != "":
+					a.tailscaleURL.Set(status.Info.TSNetAuthURL)
+					a.tailscaleInfo.Set("Tailscale login required")
+				case strings.TrimSpace(status.Info.TSNetLastError) != "":
+					a.tailscaleInfo.Set("Tailscale: " + strings.TrimSpace(status.Info.TSNetLastError))
+				case status.Info.TSNetIP != "":
+					a.tailscaleInfo.Set("Tailscale connected · " + status.Info.TSNetIP)
+				}
 			}
 			a.connect()
 		})
-		if profile.ExposeViaTailscale {
+		if profile.Role == desktopclient.RoleServerApp && profile.ExposeViaTailscale {
 			a.watchHelperRuntime(profile)
 		}
 	}()
 }
 
 func (a *desktopApp) restartBackend() {
-	if a.profile.BackendRole != desktopclient.BackendRoleApp {
+	if a.profile.Role != desktopclient.RoleServerApp {
 		return
 	}
 	a.setSettingsStatus("Restarting local backend…")
@@ -82,7 +93,7 @@ func (a *desktopApp) restartBackend() {
 		ctx, cancel := context.WithTimeout(a.rootCtx, 15*time.Second)
 		_, err := desktophelper.StopAt(ctx, profile.RuntimeFile)
 		cancel()
-		a.win.Update(func() {
+		a.postMain(func() {
 			if err != nil {
 				message := "Restart failed: " + err.Error()
 				a.setSettingsStatus(message)
@@ -99,7 +110,7 @@ func (a *desktopApp) stopBackend() {
 	profile := a.profile
 	go func() {
 		_, err := desktophelper.StopAt(a.rootCtx, profile.RuntimeFile)
-		a.win.Update(func() {
+		a.postMain(func() {
 			if err != nil {
 				a.setSettingsStatus("Stop failed: " + err.Error())
 				return
@@ -125,24 +136,61 @@ func (a *desktopApp) watchHelperRuntime(profile desktopclient.Profile) {
 		}
 		if info.TSNetAuthURL != lastURL || info.TSNetLastError != lastErr {
 			lastURL, lastErr = info.TSNetAuthURL, info.TSNetLastError
-			a.win.Update(func() {
+			a.postMain(func() {
 				a.tailscaleURL.Set(lastURL)
 				if lastErr != "" {
+					a.tailscaleInfo.Set("Tailscale: " + lastErr)
 					a.setSettingsStatus("Tailscale: " + lastErr)
 				} else if lastURL != "" {
+					a.tailscaleInfo.Set("Tailscale login required")
 					a.setSettingsStatus("Tailscale login required")
 				} else {
+					a.tailscaleInfo.Set("Tailscale connected")
 					a.setSettingsStatus("Tailscale connected")
 				}
 			})
 		}
 		if info.TSNetIP != "" && info.TSNetLastError == "" {
-			a.win.Update(func() {
+			a.postMain(func() {
 				a.tailscaleURL.Set("")
+				a.tailscaleInfo.Set("Tailscale connected · " + info.TSNetIP)
 				a.setSettingsStatus("Tailscale connected · " + info.TSNetIP)
 			})
 			return
 		}
+	}
+}
+
+func connectionTargetLabel(profile desktopclient.Profile) string {
+	if profile.Role == desktopclient.RoleClient {
+		endpoint := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(profile.RemoteEndpoint), "botler://"))
+		if endpoint == "" {
+			return "remote backend"
+		}
+		return endpoint
+	}
+	return "local backend"
+}
+
+func localBackendFailureLabel(profile desktopclient.Profile) string {
+	if strings.TrimSpace(profile.RuntimeFile) != "" {
+		return "local runtime file " + profile.RuntimeFile
+	}
+	return "local backend"
+}
+
+func localTailscaleStatus(info desktopapi.RuntimeInfo) string {
+	switch {
+	case strings.TrimSpace(info.TSNetLastError) != "":
+		return "Docker Tailscale: " + strings.TrimSpace(info.TSNetLastError)
+	case strings.TrimSpace(info.TSNetIP) != "":
+		return "Docker Tailscale connected · " + strings.TrimSpace(info.TSNetIP)
+	case strings.TrimSpace(info.TSNetAuthURL) != "":
+		return "Docker Tailscale login required"
+	case info.TSNetEnabled:
+		return "Docker Tailscale starting…"
+	default:
+		return "Docker Tailscale is not enabled."
 	}
 }
 
@@ -163,24 +211,31 @@ func (a *desktopApp) connect() {
 	a.connDetail.Set("Contacting backend")
 	a.setSettingsStatus("Connecting…")
 	profile := a.profile
+	target := connectionTargetLabel(profile)
+	if profile.Role == desktopclient.RoleClient {
+		a.connectionInfo.Set("Connecting to " + target + " via Tailscale…")
+	} else {
+		a.connectionInfo.Set("Connecting to local backend…")
+	}
 
 	go func() {
 		defer cancel()
 		var (
-			client *desktopclient.Client
-			remote *desktopclient.RemoteConnector
-			err    error
+			client      *desktopclient.Client
+			remote      *desktopclient.RemoteConnector
+			err         error
+			targetLabel = target
+			runtimeInfo desktopapi.RuntimeInfo
 		)
-		remoteMode := profile.BackendRole == desktopclient.BackendRoleConnect &&
-			(profile.ConnectViaTailscale || profile.BackendLocation == desktopclient.BackendLocationRemote)
-		if remoteMode {
+		if profile.Role == desktopclient.RoleClient {
 			remote, err = desktopclient.ConnectRemote(ctx, profile, func(loginURL string) {
-				a.win.Update(func() {
+				a.postMain(func() {
 					if seq != a.connectSeq {
 						return
 					}
 					a.tailscaleURL.Set(loginURL)
 					a.connDetail.Set("Waiting for Tailscale login")
+					a.connectionInfo.Set("Waiting for Tailscale login for " + target)
 					a.setSettingsStatus("Open the Tailscale login link")
 				})
 			})
@@ -188,17 +243,21 @@ func (a *desktopApp) connect() {
 				client = remote.Client()
 			}
 		} else {
-			var info desktopapi.RuntimeInfo
-			info, err = desktopapi.ReadRuntimeInfo(profile.RuntimeFile)
+			runtimeInfo, err = desktopapi.ReadRuntimeInfo(profile.RuntimeFile)
 			if err == nil {
-				client = desktopclient.NewClient(info.URL, info.Token, nil)
+				if strings.TrimSpace(runtimeInfo.URL) != "" {
+					targetLabel = runtimeInfo.URL
+				}
+				client = desktopclient.NewClient(runtimeInfo.URL, runtimeInfo.Token, nil)
+			} else {
+				targetLabel = localBackendFailureLabel(profile)
 			}
 		}
 		var health desktopclient.Health
 		if err == nil {
 			health, err = client.Health(ctx)
 		}
-		a.win.Update(func() {
+		a.postMain(func() {
 			if seq != a.connectSeq {
 				if remote != nil {
 					remote.Close()
@@ -211,6 +270,7 @@ func (a *desktopApp) connect() {
 					remote.Close()
 				}
 				a.setSettingsStatus("Connection failed: " + err.Error())
+				a.connectionInfo.Set("Connection failed (" + targetLabel + "): " + err.Error())
 				a.markOffline(err)
 				return
 			}
@@ -221,7 +281,7 @@ func (a *desktopApp) connect() {
 			}
 			a.client = client
 			label := "External backend"
-			if profile.BackendRole == desktopclient.BackendRoleApp {
+			if profile.Role == desktopclient.RoleServerApp {
 				label = "App backend"
 			}
 			a.conn.Set(label)
@@ -229,7 +289,18 @@ func (a *desktopApp) connect() {
 			a.health.Set(health)
 			a.archiveEnabled.Set(health.ArchiveEnabled)
 			a.historyEnabled.Set(health.HistorySearchEnabled)
-			a.tailscaleURL.Set("")
+			switch profile.Role {
+			case desktopclient.RoleClient:
+				a.tailscaleURL.Set("")
+				a.tailscaleInfo.Set("Tailscale connected")
+				a.connectionInfo.Set("Connected to " + targetLabel + " via Tailscale")
+			case desktopclient.RoleServerLocal:
+				a.tailscaleURL.Set(runtimeInfo.TSNetAuthURL)
+				a.tailscaleInfo.Set(localTailscaleStatus(runtimeInfo))
+				a.connectionInfo.Set("Connected to local backend at " + targetLabel)
+			default:
+				a.connectionInfo.Set("Connected to App backend at " + targetLabel)
+			}
 			a.setSettingsStatus("Connected")
 			a.chatError.Set("")
 			a.watchConnection(client, seq)
@@ -255,8 +326,9 @@ func (a *desktopApp) watchConnection(client *desktopclient.Client, seq int) {
 				if ctx.Err() != nil {
 					return
 				}
-				a.win.Update(func() {
+				a.postMain(func() {
 					if seq == a.connectSeq && a.client == client {
+						a.connectionInfo.Set("Connection lost: " + err.Error())
 						a.markOffline(err)
 					}
 				})
@@ -311,13 +383,13 @@ func (a *desktopApp) refreshTimeline() {
 	go func() {
 		page, err := client.Timeline(a.rootCtx, "", 100)
 		if err != nil {
-			a.win.Update(func() {
+			a.postMain(func() {
 				a.markOffline(err)
 			})
 			return
 		}
 		a.cache.Merge(page.Items)
-		a.win.Update(func() {
+		a.postMain(func() {
 			a.replaceTimeline(page)
 		})
 	}()

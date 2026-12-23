@@ -142,7 +142,7 @@ func TestMainWindowShowsBackendConnectionStatus(t *testing.T) {
 func TestSettingsStartBackendDisabledWhileConnected(t *testing.T) {
 	app := newDesktopApp(desktopclient.DefaultProfile())
 	t.Cleanup(app.cancel)
-	app.sfRole.Set(desktopclient.BackendRoleApp)
+	app.sfRole.Set(desktopclient.RoleServerApp)
 	app.conn.Set("App backend")
 	tester := ui.NewTester(app.settingsView, 820, 660)
 	tester.Frame()

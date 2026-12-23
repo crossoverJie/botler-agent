@@ -531,7 +531,7 @@ func TestSettingsUsesSwitchesForBooleans(t *testing.T) {
 	profile.BotlerHomeDir = t.TempDir()
 	app := newDesktopApp(profile)
 	t.Cleanup(app.cancel)
-	app.sfRole.Set(desktopclient.BackendRoleApp)
+	app.sfRole.Set(desktopclient.RoleServerApp)
 	tester := ui.NewTester(app.settingsView, 820, 660)
 	tester.Frame()
 	if _, ok := tester.AccessByRole(ui.RoleSwitch, "Open Botler at login"); !ok {

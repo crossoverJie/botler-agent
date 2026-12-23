@@ -100,3 +100,70 @@ func TestSettingsStatusShowsAsSettingsToastOnly(t *testing.T) {
 		t.Fatal("toast stayed after stopToast")
 	}
 }
+
+func TestSettingsRoleSpecificTailscalePages(t *testing.T) {
+	app := testSettingsApp(t)
+	tester := ui.NewTester(app.settingsView, 820, 660)
+
+	// Server · Run backend in this app: backend controls here, exposure on Tailscale.
+	app.sfRole.Set(desktopclient.RoleServerApp)
+	app.settingsCategory.Set("backend")
+	tester.Frame()
+	if _, ok := tester.AccessByRole(ui.RoleButton, "Start backend"); !ok {
+		t.Fatalf("server-app backend page missing Start backend: %v", tester.Texts())
+	}
+	if _, ok := tester.AccessByRole(ui.RoleButton, "Check backend"); !ok {
+		t.Fatalf("server-app backend page missing Check backend: %v", tester.Texts())
+	}
+	app.settingsCategory.Set("tailscale")
+	tester.Frame()
+	if _, ok := tester.AccessByRole(ui.RoleSwitch, "Expose via Tailscale"); !ok {
+		t.Fatalf("server-app Tailscale page missing Expose toggle: %v", tester.Texts())
+	}
+	if tester.HasText("Docker Tailscale setup") {
+		t.Fatalf("server-app Tailscale page showed Docker setup: %v", tester.Texts())
+	}
+
+	// Server · Backend on this computer (Docker / CLI): local test here, Tailscale disabled with guidance.
+	app.sfRole.Set(desktopclient.RoleServerLocal)
+	app.settingsCategory.Set("backend")
+	app.connectionInfo.Set("Connected to local backend at http://127.0.0.1:8901")
+	tester.Frame()
+	if _, ok := tester.AccessByRole(ui.RoleButton, "Test local backend"); !ok {
+		t.Fatalf("server-local backend page missing Test local backend: %v", tester.Texts())
+	}
+	if !tester.HasText("Connected to local backend at http://127.0.0.1:8901") {
+		t.Fatalf("server-local connection target not shown: %v", tester.Texts())
+	}
+	app.settingsCategory.Set("tailscale")
+	tester.Frame()
+	if !tester.HasText("Docker Tailscale setup") {
+		t.Fatalf("server-local Tailscale page missing Docker setup guidance: %v", tester.Texts())
+	}
+	if _, ok := tester.AccessByRole(ui.RoleSwitch, "Expose via Tailscale"); ok {
+		t.Fatal("server-local Tailscale page must disable the Expose setting")
+	}
+
+	// Pure client: role hint here, connection settings and test on Tailscale.
+	app.sfRole.Set(desktopclient.RoleClient)
+	app.settingsCategory.Set("backend")
+	tester.Frame()
+	if !tester.HasText("Pure client requires Tailscale. Configure the client node name and server endpoint under Tailscale, then test the connection there.") {
+		t.Fatalf("pure client backend page missing role hint: %v", tester.Texts())
+	}
+	if _, ok := tester.AccessByRole(ui.RoleButton, "Open Tailscale settings"); !ok {
+		t.Fatalf("pure client backend page missing Tailscale shortcut: %v", tester.Texts())
+	}
+	app.settingsCategory.Set("tailscale")
+	app.connectionInfo.Set("Connected to botler-cj:8901 via Tailscale")
+	tester.Frame()
+	if !tester.HasText("Server endpoint") || !tester.HasText("Remote connection") {
+		t.Fatalf("pure client Tailscale page missing client fields: %v", tester.Texts())
+	}
+	if _, ok := tester.AccessByRole(ui.RoleButton, "Test connection"); !ok {
+		t.Fatalf("pure client Tailscale page missing Test connection: %v", tester.Texts())
+	}
+	if !tester.HasText("Connected to botler-cj:8901 via Tailscale") {
+		t.Fatalf("pure client connection target not shown: %v", tester.Texts())
+	}
+}

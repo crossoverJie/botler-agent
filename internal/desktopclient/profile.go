@@ -8,12 +8,13 @@ import (
 	"strings"
 )
 
+// Desktop roles describe what this app is in the deployment:
+// it runs the backend helper itself, connects to a backend on the same
+// computer (Docker or CLI), or is a pure remote client over Tailscale.
 const (
-	BackendRoleApp     = "app"
-	BackendRoleConnect = "connect"
-
-	BackendLocationLocal  = "local"
-	BackendLocationRemote = "remote"
+	RoleServerApp   = "server-app"
+	RoleServerLocal = "server-local"
+	RoleClient      = "client"
 )
 
 // Profile is the non-secret local configuration of one desktop client.
@@ -22,25 +23,23 @@ type Profile struct {
 	// "light" or "dark".
 	Appearance string `json:"appearance,omitempty"`
 	// ShowStatusBar shows the quiet bottom status strip on the main window.
-	ShowStatusBar       bool   `json:"show_status_bar,omitempty"`
-	BackendRole         string `json:"backend_role"`
-	BackendLocation     string `json:"backend_location"`
-	ExposeViaTailscale  bool   `json:"expose_via_tailscale"`
-	ConnectViaTailscale bool   `json:"connect_via_tailscale"`
-	RuntimeFile         string `json:"runtime_file"`
-	RemoteEndpoint      string `json:"remote_endpoint"`
-	TailscaleNode       string `json:"tailscale_node"`
-	TailscaleClient     string `json:"tailscale_client"`
-	TailscaleOwner      string `json:"tailscale_owner"`
-	HelperBinary        string `json:"helper_binary"`
-	DataRoot            string `json:"data_root"`
-	ConfigDir           string `json:"config_dir"`
-	BotlerHomeDir       string `json:"botler_home_dir"`
-	CodingAgent         string `json:"coding_agent"`
-	OpenAtLogin         bool   `json:"open_at_login"`
-	SidebarCollapsed    bool   `json:"sidebar_collapsed"`
-	WindowWidth         int    `json:"window_width"`
-	WindowHeight        int    `json:"window_height"`
+	ShowStatusBar      bool   `json:"show_status_bar,omitempty"`
+	Role               string `json:"role"`
+	ExposeViaTailscale bool   `json:"expose_via_tailscale"`
+	RuntimeFile        string `json:"runtime_file"`
+	RemoteEndpoint     string `json:"remote_endpoint"`
+	TailscaleNode      string `json:"tailscale_node"`
+	TailscaleClient    string `json:"tailscale_client"`
+	TailscaleOwner     string `json:"tailscale_owner"`
+	HelperBinary       string `json:"helper_binary"`
+	DataRoot           string `json:"data_root"`
+	ConfigDir          string `json:"config_dir"`
+	BotlerHomeDir      string `json:"botler_home_dir"`
+	CodingAgent        string `json:"coding_agent"`
+	OpenAtLogin        bool   `json:"open_at_login"`
+	SidebarCollapsed   bool   `json:"sidebar_collapsed"`
+	WindowWidth        int    `json:"window_width"`
+	WindowHeight       int    `json:"window_height"`
 }
 
 // DesktopConfigDir is the client-only configuration directory.
@@ -92,8 +91,7 @@ func DefaultProfile() Profile {
 	}
 	return Profile{
 		Appearance:      "system",
-		BackendRole:     BackendRoleConnect,
-		BackendLocation: BackendLocationLocal,
+		Role:            RoleServerLocal,
 		RuntimeFile:     filepath.Join(configDir, "desktop-runtime.json"),
 		RemoteEndpoint:  "botler-me:8901",
 		TailscaleNode:   "botler-me",
@@ -126,11 +124,8 @@ func completeProfile(profile, defaults Profile) Profile {
 	if profile.Appearance == "" {
 		profile.Appearance = defaults.Appearance
 	}
-	if profile.BackendRole == "" {
-		profile.BackendRole = defaults.BackendRole
-	}
-	if profile.BackendLocation == "" {
-		profile.BackendLocation = defaults.BackendLocation
+	if !validRole(profile.Role) {
+		profile.Role = defaults.Role
 	}
 	if profile.RemoteEndpoint == "" {
 		profile.RemoteEndpoint = defaults.RemoteEndpoint
@@ -246,7 +241,7 @@ func (p Profile) HelperEnv() []string {
 	} else {
 		env = unsetEnv(env, "DESKTOP_API_RUNTIME_FILE")
 	}
-	if p.ExposeViaTailscale {
+	if p.Role == RoleServerApp && p.ExposeViaTailscale {
 		env = setEnv(env, "DESKTOP_TSNET_ENABLED", "1")
 		env = setEnv(env, "DESKTOP_TSNET_HOSTNAME", p.TailscaleNode)
 		env = setEnv(env, "DESKTOP_TSNET_OWNER", p.TailscaleOwner)
@@ -276,6 +271,15 @@ func unsetEnv(env []string, key string) []string {
 		}
 	}
 	return out
+}
+
+func validRole(role string) bool {
+	switch role {
+	case RoleServerApp, RoleServerLocal, RoleClient:
+		return true
+	default:
+		return false
+	}
 }
 
 // ValidateRemoteEndpoint enforces the design rule that remote connections use a MagicDNS
