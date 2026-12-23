@@ -26,14 +26,19 @@ func TestMainWindowShowsActiveModel(t *testing.T) {
 	if !ok || r.W <= 0 || r.H <= 0 {
 		t.Fatalf("model text has no visible bounds: %+v ok=%v", r, ok)
 	}
+	// The model shows in the composer chip and in the top bar chip's
+	// accessible label; the sidebar footer no longer repeats it.
 	count := 0
 	for _, text := range tester.Texts() {
 		if strings.Contains(text, "ypsx/deepseek-v4-pro") {
 			count++
 		}
 	}
-	if count < 3 {
-		t.Fatalf("model appears in %d places, want header, sidebar and composer: %v", count, tester.Texts())
+	if count != 2 {
+		t.Fatalf("model appears in %d places, want the top bar chip label and the composer chip: %v", count, tester.Texts())
+	}
+	if got := countTexts(tester.Texts(), "Connected"); got != 0 {
+		t.Fatalf("standalone Connected label repeated %d times, want only the top bar chip: %v", got, tester.Texts())
 	}
 }
 

@@ -22,11 +22,35 @@ const (
 	iconBtnLg, iconGlyphLg = 30, 16
 )
 
+// The window's layout follows Mojian's shell: a full-width title bar above
+// a padded row holding a sidebar card, a content card and the gaps between
+// them, plus the optional status bar along the bottom.
+const (
+	layoutGap               = 8
+	windowRadius            = 10
+	mainSidebarWidth        = 238
+	settingsRailWidth       = 216
+	settingsContentMaxWidth = 660
+	// settingsStackedWidth is the window width below which a setting's
+	// title and its control stack instead of sitting side by side, so long
+	// names such as BOTLER_CONFIG_DIR never wrap in a narrow window.
+	settingsStackedWidth = 780
+)
+
 var (
 	pageColumn = s.Of(s.Width(s.Fill), s.Grow(1), s.MinHeight(0))
 	pageBody   = s.Of(s.Width(s.Fill), s.Grow(1), s.MinHeight(0))
 
-	pageHeaderStyle = s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(12), s.Padding(12, 18),
+	// cardSurfaceStyle is the face of every window container: the main
+	// sidebar, the main content and the settings rail share one card look
+	// (radius 10, hairline rim, two soft shadows and clipped corners).
+	cardSurfaceStyle = s.Of(s.Background(tokens.Card), s.BorderWidth(1), s.BorderColor(tokens.CardBorder),
+		s.Radius(windowRadius), s.Overflow(s.Clip), s.Shadow(cardShadowSoft), s.Shadow(cardShadowLifted))
+	contentRowStyle = s.Of(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Direction(s.Horizontal),
+		s.Align(s.Stretch), s.Padding(layoutGap), s.Gap(layoutGap))
+	sidebarListStyle = s.Of(s.Width(s.Fill), s.Grow(1), s.Background(s.Transparent), s.Padding(6, 8))
+
+	pageHeaderStyle = s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(12), s.MinHeight(44), s.Padding(0, 16),
 		s.NoShrink(true), s.BorderWidth(0, 0, 1, 0), s.BorderColor(tokens.Divider))
 	pageTitleStyle    = s.Of(rem(16), s.FontWeight(s.Semibold), s.TextColor(tokens.Text))
 	sectionTitleStyle = s.Of(rem(13), s.FontWeight(s.Semibold), s.TextColor(tokens.Text))
@@ -60,17 +84,29 @@ var (
 	trackChipStyle = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6), s.Height(26), s.Padding(0, 10), s.Radius(999),
 		s.MinWidth(0))
 
-	// Form rows follow the native settings layout: a right-aligned label
-	// column, the control column beside it with an optional help line
-	// under the control, and nothing boxed in a card.
-	formRowStyle     = s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(16), s.Align(s.Start))
-	formLabelStyle   = s.Of(s.Width(132), s.NoShrink(true), s.Padding(4, 0, 0, 0), s.TextAlign(s.End), rem(13), s.FontWeight(s.Medium), s.TextColor(tokens.Text))
-	formControlStyle = s.Of(s.Grow(1), s.MaxWidth(380), s.MinWidth(0), s.Gap(5))
-	formHelpStyle    = s.Of(rem(11), s.TextColor(tokens.TextMuted), s.MaxWidth(380))
+	// Setting rows follow Mojian's settings page: a card holding the rows
+	// of one section, each row with its title and help on the left and its
+	// control on the right.
+	settingCardStyle = s.Of(s.Width(s.Fill), s.Background(tokens.Card), s.BorderWidth(1), s.BorderColor(tokens.CardBorder),
+		s.Radius(windowRadius), s.Overflow(s.Clip), s.Shadow(cardShadowSoft))
+	settingRowStyle            = s.Of(s.Width(s.Fill), s.MinHeight(52), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(16), s.Padding(0, 16), s.NoShrink(true))
+	settingRowStackedStyle     = s.Of(s.Width(s.Fill), s.Direction(s.Vertical), s.Gap(10), s.Padding(12, 16), s.NoShrink(true))
+	settingRowTextStyle        = s.Of(s.Grow(1), s.MinWidth(0), s.Gap(2))
+	settingRowTitleStyle       = s.Of(rem(13), s.FontWeight(s.Medium), s.TextColor(tokens.Text))
+	settingRowDetailStyle      = s.Of(rem(11.5), s.TextColor(tokens.TextMuted), s.LineHeight(1.35))
+	settingRowControlStyle     = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(10), s.NoShrink(true))
+	settingInfoValueStyle      = s.Of(rem(12), s.TextColor(tokens.TextMuted), s.SingleLine(true), s.MaxWidth(360), s.MinWidth(0))
+	settingFieldStyle          = s.Of(s.Width(260), s.NoShrink(true))
+	settingCustomBodyStyle     = s.Of(s.Width(s.Fill), s.Padding(14, 16), s.Gap(10))
+	settingRowDividerStyle     = s.Of(s.Width(s.Fill), s.Padding(0, 16), s.NoShrink(true))
+	settingRowDividerLineStyle = s.Of(s.Width(s.Fill), s.Height(1), s.Background(tokens.Divider))
+	// formHelpStyle names the muted detail line used by setting rows and
+	// the custom bodies inside a settings card.
+	formHelpStyle = settingRowDetailStyle
 
-	settingsGroupStyle      = s.Of(s.Width(s.Fill), s.Gap(14))
-	settingsGroupTitleStyle = s.Of(rem(15), s.FontWeight(s.Semibold), s.TextColor(tokens.Text))
-	settingsDividerStyle    = s.Of(s.Width(s.Fill), s.Height(1), s.Background(dividerLine))
+	settingsGroupStyle         = s.Of(s.Width(s.Fill), s.Gap(8))
+	settingsGroupTitleStyle    = s.Of(rem(11), s.FontWeight(s.Semibold), s.TextColor(tokens.TextMuted), s.LetterSpacing(0.5))
+	settingsSectionDetailStyle = s.Of(rem(11.5), s.TextColor(tokens.TextMuted), s.LineHeight(1.35), s.Padding(0, 2))
 
 	loadOlderBar = s.Of(s.Width(s.Fill), s.Justify(s.Center), s.Padding(8))
 
@@ -251,34 +287,32 @@ func toolbarTextButton(ico *ui.SVG, label string, onClick func()) ui.Element {
 	return el
 }
 
-// formRow lays out one settings row: the label on the left, the control
-// and its help text on the right.
-func formRow(label string, body func()) {
-	ui.Row().Style(formRowStyle).Children(func() {
-		ui.Text(label).Style(formLabelStyle)
-		ui.Column().Style(formControlStyle).Children(body)
-	})
-}
-
 func formHelp[V ui.StringValue](text V) {
 	ui.Text(text).Style(formHelpStyle)
 }
 
-// settingsGroup is one section of the settings page: a title, an optional
-// description and the rows under it, separated by whitespace rather than
-// cards.
+// settingsGroup is one section of a settings page: an uppercase caption,
+// an optional description and the section's rows inside one card.
 func settingsGroup(title, description string, body func()) {
 	ui.Column().Style(settingsGroupStyle).Children(func() {
-		ui.Column().Style(s.Gap(3)).Children(func() {
-			ui.Text(title).Style(settingsGroupTitleStyle).Role(ui.RoleHeading).Level(2)
-			if description != "" {
-				ui.Text(description).Style(formHelpStyle, s.MaxWidth(620))
-			}
-		})
-		body()
+		if title != "" || description != "" {
+			ui.Column().Style(s.Gap(3)).Children(func() {
+				if title != "" {
+					ui.Text(strings.ToUpper(title)).Style(settingsGroupTitleStyle).Role(ui.RoleHeading).Level(2)
+				}
+				if description != "" {
+					ui.Text(description).Style(settingsSectionDetailStyle)
+				}
+			})
+		}
+		card := ui.Column().Style(settingCardStyle)
+		card.Children(body)
 	})
 }
 
-func settingsSeparator() {
-	ui.Box().Style(settingsDividerStyle)
+// settingsStackedOff reports whether the window is too narrow for a
+// title and its control to sit side by side.
+func settingsStackedOff() bool {
+	size := ui.Current().Size().Get()
+	return size.Width > 0 && size.Width < settingsStackedWidth
 }

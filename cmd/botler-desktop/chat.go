@@ -47,6 +47,7 @@ func (a *desktopApp) chatView() {
 		}
 	})
 	ui.Column().Key("page:chat").Style(pageColumn, motionPage, pageEnter, pageExit).Children(func() {
+		pageHeader("Chat", "Unified timeline across every channel", nil)
 		ui.Show(func() bool { return a.chatError.Get() != "" }, func() {
 			banner(a.chatError, "Dismiss", func() { a.chatError.Set("") })
 		})

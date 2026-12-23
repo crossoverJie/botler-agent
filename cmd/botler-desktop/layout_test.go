@@ -252,8 +252,9 @@ func TestSidebarUsesBotlerWidthAndBackground(t *testing.T) {
 	if !ok {
 		t.Fatal("navigation sidebar not found")
 	}
-	if sidebar.Bounds.W < 199 || sidebar.Bounds.W > 201 {
-		t.Fatalf("sidebar width = %.1f, want 200", sidebar.Bounds.W)
+	// The sidebar is a 238 DIP card (Mojian's width) with a 1 DIP rim.
+	if sidebar.Bounds.W < 235 || sidebar.Bounds.W > 238 {
+		t.Fatalf("sidebar width = %.1f, want 236 (238 card minus its rim)", sidebar.Bounds.W)
 	}
 	near := func(name string, pixel [3]int, want [3]int) {
 		t.Helper()
@@ -265,12 +266,12 @@ func TestSidebarUsesBotlerWidthAndBackground(t *testing.T) {
 		}
 	}
 	c := tester.Image().RGBAAt(190, 450)
-	near("light sidebar", [3]int{int(c.R), int(c.G), int(c.B)}, [3]int{0xEC, 0xEE, 0xE8})
+	near("light sidebar card", [3]int{int(c.R), int(c.G), int(c.B)}, [3]int{0xFC, 0xFC, 0xFA})
 
 	tester.SetDark(true)
 	tester.Frame()
 	c = tester.Image().RGBAAt(190, 450)
-	near("dark sidebar", [3]int{int(c.R), int(c.G), int(c.B)}, [3]int{0x14, 0x17, 0x18})
+	near("dark sidebar card", [3]int{int(c.R), int(c.G), int(c.B)}, [3]int{0x19, 0x1C, 0x1D})
 }
 
 func TestPagesFitMinimumWindow(t *testing.T) {

@@ -7,18 +7,19 @@ import s "github.com/egoist/mygo/style"
 // file and every surface follows. Each token carries its light and dark
 // value through s.LightDark, resolved by the frame's appearance.
 type windowTokens struct {
-	Background, BgTop, BgMid, BgBottom, Sidebar s.Color
-	Surface, SurfaceHover, SurfacePressed       s.Color
-	Text, TextMuted, TextFaint, IconMuted       s.Color
-	Accent, AccentSoft, AccentHover             s.Color
-	AccentPressed, AccentText                   s.Color
-	Border, BorderStrong, Divider               s.Color
-	Panel, PanelBorder, PanelSel, Sheet         s.Color
-	Hover, Pressed                              s.Color
-	Track, TrackBorder, TabActive, TabInactive  s.Color
-	Selection, Focus                            s.Color
-	Backdrop                                    s.Color
-	Danger, Warning, Success                    s.Color
+	Background, BgTop, BgMid, BgBottom, Sidebar   s.Color
+	Card, CardBorder, CardShadow, CardShadowFocus s.Color
+	Surface, SurfaceHover, SurfacePressed         s.Color
+	Text, TextMuted, TextFaint, IconMuted         s.Color
+	Accent, AccentSoft, AccentHover               s.Color
+	AccentPressed, AccentText                     s.Color
+	Border, BorderStrong, Divider                 s.Color
+	Panel, PanelBorder, PanelSel, Sheet           s.Color
+	Hover, Pressed                                s.Color
+	Track, TrackBorder, TabActive, TabInactive    s.Color
+	Selection, Focus                              s.Color
+	Backdrop                                      s.Color
+	Danger, Warning, Success                      s.Color
 }
 
 var tokens = windowTokens{
@@ -27,6 +28,14 @@ var tokens = windowTokens{
 	BgMid:      s.LightDark(s.Hex("#F1F2EE"), s.Hex("#121516")),
 	BgBottom:   s.LightDark(s.Hex("#ECEEE8"), s.Hex("#0B0D0E")),
 	Sidebar:    s.LightDark(s.Hex("#ECEEE8"), s.Hex("#141718")),
+
+	// The window's cards float over the gradient background, as Mojian's
+	// sidebars and panes do: a quiet card face, a hairline rim and two soft
+	// shadows (one tight, one lifted).
+	Card:            s.LightDark(s.Hex("#FCFCFA"), s.Hex("#191C1D")),
+	CardBorder:      s.LightDark(s.RGBA(17, 20, 23, 0.08), s.RGBA(255, 255, 255, 0.08)),
+	CardShadow:      s.LightDark(s.RGBA(48, 36, 48, 0.07), s.RGBA(0, 0, 0, 0.28)),
+	CardShadowFocus: s.LightDark(s.RGBA(48, 36, 48, 0.12), s.RGBA(0, 0, 0, 0.45)),
 
 	Surface:        s.LightDark(s.Hex("#FFFFFF"), s.Hex("#171A1B")),
 	SurfaceHover:   s.LightDark(s.RGBA(17, 20, 23, 0.04), s.RGBA(255, 255, 255, 0.06)),

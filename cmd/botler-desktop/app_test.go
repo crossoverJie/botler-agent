@@ -45,10 +45,10 @@ func TestSettingsWindowRenders(t *testing.T) {
 		t.Fatalf("settings backend page did not render: %v", tester.Texts())
 	}
 	expected := map[string]string{
-		"tailscale":      "Tailscale transport",
-		"paths":          "Local paths",
-		"agent":          "Local coding agent",
-		"backend-config": "Models and features",
+		"tailscale":      "TAILSCALE TRANSPORT",
+		"paths":          "LOCAL PATHS",
+		"agent":          "LOCAL CODING AGENT",
+		"backend-config": "MODELS AND FEATURES",
 	}
 	for category, want := range expected {
 		app.settingsCategory.Set(category)

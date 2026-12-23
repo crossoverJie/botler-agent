@@ -11,13 +11,17 @@ import (
 )
 
 var (
-	settingsScroll      = s.Of(s.Grow(1), s.MinHeight(0), s.Padding(22, 28))
-	settingsContent     = s.Of(s.Width(s.Fill), s.MaxWidth(720), s.AlignSelf(s.Center), s.Gap(26))
-	settingsField       = s.Of(s.Width(s.Fill))
-	settingsActionRow   = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Wrap(true))
-	settingsListRow     = s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(10), s.Padding(6, 0))
-	settingsWideField   = s.Of(s.Width(s.Fill), s.MaxWidth(620))
-	settingsHeaderTitle = s.Of(rem(20), s.FontWeight(s.Semibold), s.TextColor(tokens.Text))
+	settingsContentRowStyle = s.Of(contentRowStyle, s.Padding(layoutGap, 12, 12, layoutGap), s.Gap(12))
+	settingsRailCardStyle   = s.Of(cardSurfaceStyle, s.Width(settingsRailWidth), s.Height(s.Fill), s.NoShrink(true))
+	settingsMainColumn      = s.Of(s.Grow(1), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0))
+	settingsScroll          = s.Of(s.Width(s.Fill), s.Grow(1), s.MinHeight(0))
+	settingsContent         = s.Of(s.Width(s.Fill), s.MaxWidth(settingsContentMaxWidth), s.AlignSelf(s.Center), s.Padding(22, 24, 40, 24), s.Gap(20))
+	settingsField           = s.Of(s.Width(s.Fill))
+	settingsActionRow       = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Wrap(true))
+	settingsListRow         = s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(10), s.Padding(6, 0))
+	settingsWideField       = s.Of(s.Width(s.Fill))
+	settingsHeaderTitle     = s.Of(rem(20), s.FontWeight(s.Semibold), s.TextColor(tokens.Text))
+	settingsHeaderDetail    = s.Of(rem(12.5), s.TextColor(tokens.TextMuted), s.LineHeight(1.35))
 )
 
 func (a *desktopApp) loadSettingsAsync() {
@@ -134,76 +138,72 @@ func (a *desktopApp) settingsView() {
 		}
 	})
 
-	title := func() string { return settingsCategoryLabel(a.settingsCategory.Get()) }
 	ui.Box().Style(appRootStyle, backdropStyle()).Children(func() {
 		backdropGlow()
-		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			ui.Column().Style(s.Dynamic(func() s.Attr {
+		ui.Column().Style(appShellStyle).Children(func() {
+			// The title bar spans the whole window, like the main window's:
+			// brand mark and title on the left, the form's save actions on
+			// the right.
+			ui.Row().DragWindow().Style(s.Dynamic(func() s.Attr {
 				b := bar.Get()
-				width := float32(220)
-				if need := b.Left + b.ControlsLeft; need > width {
-					width = need
-				}
 				return s.Of(
-					s.Width(width),
-					s.Height(s.Fill),
-					s.Background(sidebarBG),
-					s.BorderWidth(0, 1, 0, 0),
-					s.BorderColor(tokens.Border),
+					s.Width(s.Fill),
+					s.Height(max(b.Height, titleBarHeight)),
+					s.Direction(s.Horizontal),
+					s.Align(s.Center),
+					s.Gap(10),
+					s.Padding(0, b.Right+16, 0, b.Left+16),
 					s.NoShrink(true),
 				)
 			})).Children(func() {
-				ui.Box().DragWindow().Style(s.Dynamic(func() s.Attr {
-					return s.Of(s.Width(s.Fill), s.Height(max(bar.Get().Bottom, 16)))
-				}))
-				ui.Text("Settings").Style(rem(15), s.FontWeight(s.Semibold), s.Padding(4, 12, 8, 12))
-				ui.Sidebar(a.settingsCategory, func() {
-					for _, group := range settingsGroups() {
-						ui.SidebarSection(group, nil, func() {
-							for _, category := range settingsCategories {
-								if category.Group != group {
-									continue
-								}
-								ui.SidebarItem(category.ID, category.Icon, category.Label)
-							}
-						})
-					}
-				}).Label("Settings categories").Style(s.Width(s.Fill), s.Grow(1), s.Background(sidebarBG), s.Padding(6, 8))
-				a.backendStatusView()
-			})
-			ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0)).Children(func() {
-				ui.Row().DragWindow().Style(s.Dynamic(func() s.Attr {
-					b := bar.Get()
-					return s.Of(
-						s.Width(s.Fill),
-						s.Height(max(b.Height, titleBarHeight)),
-						s.Direction(s.Horizontal),
-						s.Align(s.Center),
-						s.Gap(10),
-						s.Padding(0, b.Right+18, 0, 18),
-						s.NoShrink(true),
-						s.BorderWidth(0, 0, 1, 0),
-						s.BorderColor(tokens.Divider),
-					)
-				})).Children(func() {
-					ui.Text(title).Style(settingsHeaderTitle).Role(ui.RoleHeading).Level(1)
-					ui.Show(func() bool { return a.settingsDirty() }, func() {
-						ui.Text("Unsaved changes").Style(smallMutedStyle)
-					})
-					ui.Spacer()
-					ui.Button("Save").OnClick(func() { a.applyProfile(false) })
-					ui.PrimaryButton("Save & reconnect").OnClick(func() { a.applyProfile(true) })
+				brandMark(brandBitmap(20), 20, 6).Label("Botler logo").AccessHidden(true).Tooltip("Botler")
+				ui.Text("Settings").Style(pageTitleStyle).Role(ui.RoleHeading).Level(1)
+				ui.Show(func() bool { return a.settingsDirty() }, func() {
+					ui.Text("Unsaved changes").Style(smallMutedStyle)
 				})
-				for _, category := range settingsCategories {
-					category := category
-					ui.Show(func() bool { return a.settingsCategory.Get() == category.ID }, func() {
-						a.settingsPageView(category.ID)
-					})
-				}
+				ui.Spacer()
+				ui.Button("Save").OnClick(func() { a.applyProfile(false) })
+				ui.PrimaryButton("Save & reconnect").OnClick(func() { a.applyProfile(true) })
+			})
+			ui.Row().Style(settingsContentRowStyle).Children(func() {
+				a.settingsRailView()
+				a.settingsContentColumnView()
 			})
 		})
 	})
 	a.toastView(toastScopeSettings)
+}
+
+// settingsRailView draws the left card: the settings categories in the
+// same sidebar card and header metrics as the main window's navigation, so
+// both windows line up at the top left.
+func (a *desktopApp) settingsRailView() {
+	ui.Column().Style(settingsRailCardStyle).Children(func() {
+		ui.Sidebar(a.settingsCategory, func() {
+			for _, group := range settingsGroups() {
+				ui.SidebarSection(group, nil, func() {
+					for _, category := range settingsCategories {
+						if category.Group != group {
+							continue
+						}
+						ui.SidebarItem(category.ID, category.Icon, category.Label)
+					}
+				})
+			}
+		}).Label("Settings categories").Style(sidebarListStyle)
+	})
+}
+
+// settingsContentColumnView draws the right card's column of pages.
+func (a *desktopApp) settingsContentColumnView() {
+	ui.Column().Style(settingsMainColumn).Children(func() {
+		for _, category := range settingsCategories {
+			category := category
+			ui.Show(func() bool { return a.settingsCategory.Get() == category.ID }, func() {
+				a.settingsPageView(category.ID)
+			})
+		}
+	})
 }
 
 // settingsGroups returns the rail groups in declaration order.
@@ -224,23 +224,34 @@ func settingsGroups() []string {
 	return groups
 }
 
-// settingsPageView draws the sections and rows of one category.
+// settingsPageView draws the sections and rows of one category: a centered
+// column (max 660) with the page header, then each section as an uppercase
+// caption and a card of rows.
 func (a *desktopApp) settingsPageView(category string) {
 	ui.ScrollView().Style(settingsScroll).Children(func() {
 		ui.Column().Style(settingsContent).Children(func() {
-			first := true
+			ui.Column().Style(s.Gap(3)).Children(func() {
+				ui.Text(settingsCategoryLabel(category)).Style(settingsHeaderTitle).Role(ui.RoleHeading).Level(1)
+				ui.Text(settingsCategoryDetail(category)).Style(settingsHeaderDetail)
+			})
 			for _, section := range settingsSections(a) {
 				if section.Category != category {
 					continue
 				}
-				if !first {
-					settingsSeparator()
+				rows := section.Rows
+				title := section.Title
+				if strings.EqualFold(title, settingsCategoryLabel(category)) {
+					title = ""
 				}
-				first = false
-				settingsGroup(section.Title, section.Detail, func() {
-					for _, row := range section.Rows {
-						row := row
+				detail := section.Detail
+				if detail == settingsCategoryDetail(category) {
+					detail = ""
+				}
+				settingsGroup(title, detail, func() {
+					for i, row := range rows {
+						i, row := i, row
 						ui.Show(row.visible, func() {
+							settingRowDivider(rows, i)
 							a.drawSettingRow(row)
 						})
 					}

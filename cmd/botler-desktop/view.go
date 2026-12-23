@@ -11,20 +11,21 @@ import (
 )
 
 var (
-	appRootStyle = s.Of(s.Width(s.Fill), s.Height(s.Fill))
-	mainColumn   = s.Of(s.Grow(1), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0))
+	appRootStyle         = s.Of(s.Width(s.Fill), s.Height(s.Fill))
+	appShellStyle        = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0))
+	mainColumn           = s.Of(s.Grow(1), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0))
+	contentCardStyle     = s.Of(cardSurfaceStyle, s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Height(s.Fill))
+	mainSidebarCardStyle = s.Of(cardSurfaceStyle, s.Width(mainSidebarWidth), s.Height(s.Fill), s.NoShrink(true))
 
 	sidebarFooterItemStyle = s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8),
 		s.Padding(6, 8), s.Radius(6), s.Hover(s.Background(s.Palette.SurfaceHover)),
 		s.Pressed(s.Background(s.Palette.SurfacePressed)))
-	backendStatusStyle = s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8),
-		s.Padding(6, 8), s.Radius(6))
 	statusDotStyle = s.Of(s.Width(8), s.Height(8), s.Radius(999), s.NoShrink(true))
 
 	// statusBarStyle is the optional 24 DIP strip along the bottom of the
 	// main window, styled as a quiet Mojian-style status bar.
 	statusBarStyle = s.Of(s.Width(s.Fill), s.Height(24), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8),
-		s.Padding(0, 12), s.Background(sidebarBG), s.BorderWidth(1, 0, 0, 0), s.BorderColor(tokens.Divider), s.NoShrink(true))
+		s.Padding(0, 12), s.Background(s.Transparent), s.BorderWidth(1, 0, 0, 0), s.BorderColor(tokens.Divider), s.NoShrink(true))
 	statusBarButtonStyle = s.Of(s.Height(20), s.Padding(0, 6), s.Radius(4), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(5),
 		s.Hover(s.Background(tokens.Hover)), s.Pressed(s.Background(tokens.Pressed)), motionColors)
 )
@@ -40,19 +41,13 @@ func (a *desktopApp) view() {
 	})
 	ui.Box().Style(appRootStyle, backdropStyle()).Children(func() {
 		backdropGlow()
-		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			a.sidebarView()
-			ui.Column().Style(mainColumn).Children(func() {
-				a.topBarView()
-				a.connectionBanner()
-				ui.Show(a.terminalOpen, a.terminalView, func() {
-					ui.Show(func() bool { return a.nav.Get() == "chat" }, a.chatView)
-					ui.Show(func() bool { return a.nav.Get() == "search" }, a.searchView)
-					ui.Show(func() bool { return a.nav.Get() == "data" }, a.dataView)
-					ui.Show(func() bool { return a.nav.Get() == "activity" }, a.activityView)
-				})
-				a.statusBarView()
+		ui.Column().Style(appShellStyle).Children(func() {
+			a.topBarView()
+			ui.Row().Style(contentRowStyle).Children(func() {
+				a.sidebarView()
+				a.contentCardView()
 			})
+			a.statusBarView()
 		})
 	})
 	a.paletteView()
@@ -60,27 +55,22 @@ func (a *desktopApp) view() {
 	a.toastView(toastScopeMain)
 }
 
+// contentCardView draws the right-hand card: the connection banner and the
+// page in view (or the local agent terminal tab).
+func (a *desktopApp) contentCardView() {
+	ui.Column().Style(contentCardStyle).Children(func() {
+		a.connectionBanner()
+		ui.Show(a.terminalOpen, a.terminalView, func() {
+			ui.Show(func() bool { return a.nav.Get() == "chat" }, a.chatView)
+			ui.Show(func() bool { return a.nav.Get() == "search" }, a.searchView)
+			ui.Show(func() bool { return a.nav.Get() == "data" }, a.dataView)
+			ui.Show(func() bool { return a.nav.Get() == "activity" }, a.activityView)
+		})
+	})
+}
+
 func (a *desktopApp) sidebarView() {
-	c := ui.Current()
-	bar := c.TitleBar()
-	ui.Column().Style(s.Dynamic(func() s.Attr {
-		b := bar.Get()
-		width := float32(200)
-		if need := b.Left + b.ControlsLeft; need > width {
-			width = need
-		}
-		return s.Of(
-			s.Width(width),
-			s.Height(s.Fill),
-			s.Background(sidebarBG),
-			s.BorderWidth(0, 1, 0, 0),
-			s.BorderColor(s.Palette.Border),
-			s.NoShrink(true),
-		)
-	})).Children(func() {
-		ui.Box().DragWindow().Style(s.Dynamic(func() s.Attr {
-			return s.Of(s.Width(s.Fill), s.Height(max(bar.Get().Bottom, 16)))
-		}))
+	ui.Column().Style(mainSidebarCardStyle).Children(func() {
 		ui.Sidebar(a.nav, func() {
 			ui.SidebarSection("Conversation", nil, func() {
 				ui.SidebarItem("chat", icons.chat, pageTitle("chat"))
@@ -90,15 +80,13 @@ func (a *desktopApp) sidebarView() {
 				ui.SidebarItem("data", icons.grid, pageTitle("data"))
 				ui.SidebarItem("activity", icons.activity, pageTitle("activity"))
 			})
-		}).Label("Navigation").Style(s.Width(s.Fill), s.Grow(1), s.Background(sidebarBG), s.Padding(6, 8))
-		ui.Column().Style(s.Padding(6, 8), s.Gap(4), s.NoShrink(true)).Children(func() {
+		}).Label("Navigation").Style(sidebarListStyle)
+		ui.Column().Style(s.Padding(6, 8), s.NoShrink(true)).Children(func() {
 			ui.Box().Focusable().Role(ui.RoleButton).Label("Settings").Style(sidebarFooterItemStyle).
 				OnClick(a.openSettings).Children(func() {
 				iconGlyph(icons.settings, 15)
 				ui.Text("Settings").Style(s.Grow(1))
 			})
-			ui.Box().Style(s.Padding(2, 0)).Children(func() { ui.Divider() })
-			a.backendStatusView()
 		})
 	})
 }
@@ -118,22 +106,7 @@ func (a *desktopApp) topBarView() {
 			s.NoShrink(true),
 		)
 	})).Children(func() {
-		ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.NoShrink(true)).Children(func() {
-			ui.Show(func() bool {
-				return a.terminalOpen.Get() || a.nav.Get() == "chat"
-			}, func() {
-				brandMark(brandBitmap(20), 20, 6).Label("Botler logo").AccessHidden(true).Tooltip("Botler")
-			})
-			ui.Text(func() string {
-				if a.terminalOpen.Get() {
-					return "Local Agent"
-				}
-				return pageTitle(a.nav.Get())
-			}).Style(pageTitleStyle).Role(ui.RoleHeading).Level(1)
-		})
-		ui.Show(a.terminalOpen, func() {
-			ui.Text(a.terminalTitle).Style(smallMutedStyle, s.SingleLine(true))
-		})
+		brandMark(brandBitmap(20), 20, 6).Label("Botler logo").AccessHidden(true).Tooltip("Botler")
 		a.backendChipView()
 		ui.Spacer()
 		ui.Toolbar(func() {
@@ -166,9 +139,11 @@ func (a *desktopApp) modelLabel() string {
 	return health.Provider + "/" + health.Model
 }
 
-// backendChipView is the quiet status chip in the title bar's track: a
-// state dot, the connection label, the active model and the backend
-// detail. It is informational, not a control.
+// backendChipView is the quiet connection chip in the title bar: the one
+// place the window states the backend role and connection state. The
+// active model, version and raw connection detail stay in its tooltip and
+// accessible label instead of repeating what the composer and status bar
+// already show.
 func (a *desktopApp) backendChipView() {
 	statusColor := func() s.Color {
 		switch a.conn.Get() {
@@ -180,29 +155,22 @@ func (a *desktopApp) backendChipView() {
 			return tokens.Danger
 		}
 	}
-	// The model is shown on its own, never inside an ellipsized detail
-	// string: the dialog header is where the user checks which model is
-	// answering. Without a reported model the raw connection detail stands
-	// in for it.
-	detail := func() string {
-		if a.modelLabel() != "" {
-			return ""
-		}
-		return a.connDetail.Get()
-	}
-	version := func() string {
-		if a.modelLabel() == "" {
-			return ""
-		}
-		return a.health.Get().Version
-	}
 	full := func() string {
 		text := a.backendStatusLabel()
 		if model := a.modelLabel(); model != "" {
-			return text + " · " + model
+			text += " · " + model
 		}
-		if detail() != "" {
-			return text + " · " + detail()
+		// The raw connection detail often repeats the version and model
+		// (for example "2.0.2 · provider/model"); add only the parts the
+		// label does not already carry.
+		for _, part := range strings.Split(a.connDetail.Get(), " · ") {
+			part = strings.TrimSpace(part)
+			if part != "" && !strings.Contains(text, part) {
+				text += " · " + part
+			}
+		}
+		if version := a.health.Get().Version; version != "" && !strings.Contains(text, version) {
+			text += " · " + version
 		}
 		return text
 	}
@@ -212,18 +180,6 @@ func (a *desktopApp) backendChipView() {
 	chip.Children(func() {
 		ui.Box().Style(statusDotStyle, s.Dynamic(func() s.Attr { return s.Background(statusColor()) }))
 		ui.Text(a.backendStatusLabel).Style(rem(12), s.FontWeight(s.Medium), s.TextColor(tokens.Text), s.SingleLine(true), s.NoShrink(true))
-		ui.Show(func() bool { return a.modelLabel() != "" }, func() {
-			ui.Text("·").Style(smallFaintStyle)
-			ui.Text(a.modelLabel).Style(rem(12), s.TextColor(tokens.TextMuted), s.SingleLine(true), s.NoShrink(true))
-		})
-		ui.Show(func() bool { return detail() != "" }, func() {
-			ui.Text("·").Style(smallFaintStyle)
-			ui.Text(detail).Style(smallMutedStyle, s.SingleLine(true), s.Ellipsis("…"), s.MaxWidth(260), s.MinWidth(0))
-		})
-		ui.Show(func() bool { return version() != "" }, func() {
-			ui.Text("·").Style(smallFaintStyle)
-			ui.Text(version).Style(smallFaintStyle, s.SingleLine(true), s.Ellipsis("…"), s.MaxWidth(120), s.MinWidth(0))
-		})
 	})
 }
 
@@ -250,25 +206,6 @@ func (a *desktopApp) backendShortStatus() string {
 	default:
 		return "Offline"
 	}
-}
-
-func (a *desktopApp) backendStatusView() {
-	ui.Box().
-		Label(func() string {
-			return a.backendStatusLabel() + " · " + a.connDetail.Get()
-		}).
-		Tooltip(func() string {
-			return a.backendStatusLabel() + " · " + a.connDetail.Get()
-		}).
-		Style(backendStatusStyle).
-		Children(func() {
-			ui.Box().Style(statusDotStyle, s.Dynamic(func() s.Attr { return s.Background(a.backendStatusColor()) }))
-			ui.Text(a.backendShortStatus).Style(rem(12), s.TextColor(tokens.TextMuted), s.SingleLine(true), s.NoShrink(true))
-			ui.Show(func() bool { return a.modelLabel() != "" }, func() {
-				ui.Text("·").Style(smallFaintStyle, s.NoShrink(true))
-				ui.Text(a.modelLabel).Style(smallMutedStyle, s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
-			})
-		})
 }
 
 // statusBarView is the optional quiet bottom strip: backend state and

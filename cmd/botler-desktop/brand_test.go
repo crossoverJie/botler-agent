@@ -32,7 +32,7 @@ func TestBrandBitmapDecodesEachDisplaySizeOnce(t *testing.T) {
 	}
 }
 
-func TestTopBarShowsBrandMarkOnlyOnChat(t *testing.T) {
+func TestTopBarShowsBrandMarkAcrossPages(t *testing.T) {
 	profile := desktopclient.DefaultProfile()
 	profile.BotlerHomeDir = t.TempDir()
 	app := newDesktopApp(profile)
@@ -44,7 +44,7 @@ func TestTopBarShowsBrandMarkOnlyOnChat(t *testing.T) {
 
 	logo, ok := tester.Find("Botler logo")
 	if !ok {
-		t.Fatal("chat top bar has no brand mark")
+		t.Fatal("top bar has no brand mark")
 	}
 	if diff := logo.W - 20; diff < -0.75 || diff > 0.75 {
 		t.Errorf("brand mark width = %.1f, want 20", logo.W)
@@ -52,9 +52,9 @@ func TestTopBarShowsBrandMarkOnlyOnChat(t *testing.T) {
 	if diff := logo.H - 20; diff < -0.75 || diff > 0.75 {
 		t.Errorf("brand mark height = %.1f, want 20", logo.H)
 	}
-	// The top bar sits right of the 200 DIP sidebar, with the title bar's
-	// traffic-light inset before its first control.
-	wantX := float32(200 + 78 + 16)
+	// The top bar spans the whole window, so the brand mark starts at the
+	// title bar's traffic-light inset, not right of the sidebar.
+	wantX := float32(78 + 16)
 	if logo.X < wantX-0.75 || logo.X > wantX+0.75 {
 		t.Errorf("brand mark starts at x=%.1f, want the title bar's left inset at %.0f", logo.X, wantX)
 	}
@@ -63,25 +63,12 @@ func TestTopBarShowsBrandMarkOnlyOnChat(t *testing.T) {
 	}
 	withinWindow(t, "brand mark", logo, width, height)
 
-	heading, ok := tester.AccessByRole(ui.RoleHeading, "Chat")
-	if !ok {
-		t.Fatal("top bar title is not a heading named Chat")
-	}
-	if gap := heading.Bounds.X - (logo.X + logo.W); gap < 7 || gap > 9 {
-		t.Errorf("brand mark and title are %.1f DIPs apart, want 8", gap)
-	}
-
-	for _, page := range []string{"search", "data", "activity"} {
+	for _, page := range []string{"search", "data", "activity", "chat"} {
 		app.nav.Set(page)
 		tester.Frame()
-		if _, ok := tester.Find("Botler logo"); ok {
-			t.Errorf("%s page shows the brand mark", page)
+		if _, ok := tester.Find("Botler logo"); !ok {
+			t.Errorf("%s page is missing the brand mark", page)
 		}
-	}
-	app.nav.Set("chat")
-	tester.Frame()
-	if _, ok := tester.Find("Botler logo"); !ok {
-		t.Error("brand mark is gone after returning to chat")
 	}
 	if untracked := tester.Untracked(); len(untracked) > 0 {
 		t.Errorf("brand mark left untracked reads: %v", untracked)

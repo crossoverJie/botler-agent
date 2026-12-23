@@ -132,11 +132,13 @@ func (a *desktopApp) terminalView() {
 	})
 	ui.Show(func() bool { return a.terminalViewState() == "preparing" }, func() {
 		ui.Column().Key("terminal:preparing").Style(pageColumn, motionPage, pageEnter, pageExit).Children(func() {
+			pageHeader("Local Agent", "Local coding agent", nil)
 			emptyStateView(icons.terminal, "Preparing the local terminal...", "Loading the Ghostty terminal runtime.", "Close tab", a.closeAgentTab)
 		})
 	})
 	ui.Show(func() bool { return a.terminalViewState() == "error" }, func() {
 		ui.Column().Key("terminal:error").Style(pageColumn, motionPage, pageEnter, pageExit).Children(func() {
+			pageHeader("Local Agent", "Local coding agent", nil)
 			ui.Column().Style(emptyStateStyle).Children(func() {
 				ui.Box().Style(emptyIconWrap).Children(func() {
 					ui.Icon(icons.alert).Style(s.Width(22), s.Height(22), s.TextColor(s.Palette.Danger))
@@ -152,6 +154,7 @@ func (a *desktopApp) terminalView() {
 	})
 	ui.Show(func() bool { return a.terminalViewState() == "empty" }, func() {
 		ui.Column().Key("terminal:empty").Style(pageColumn, motionPage, pageEnter, pageExit).Children(func() {
+			pageHeader("Local Agent", "Local coding agent", nil)
 			emptyStateView(icons.terminal, "No local coding agent is running.", "", "Run Agent", a.runLocalAgent)
 		})
 	})

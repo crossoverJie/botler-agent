@@ -11,19 +11,26 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// settingsCategory is one entry in the settings rail.
+// settingsCategory is one entry in the settings rail: its rail label and
+// the page header's title and detail.
 type settingsCategory struct {
-	ID, Label, Group string
-	Icon             *ui.SVG
+	ID, Label, Group, Detail string
+	Icon                     *ui.SVG
 }
 
 var settingsCategories = []settingsCategory{
-	{ID: "appearance", Label: "Appearance", Group: "General", Icon: icons.monitor},
-	{ID: "backend", Label: "Backend", Group: "Engine", Icon: icons.server},
-	{ID: "tailscale", Label: "Tailscale", Group: "Engine", Icon: icons.globe},
-	{ID: "paths", Label: "Paths", Group: "Engine", Icon: icons.folder},
-	{ID: "agent", Label: "Coding Agent", Group: "Agent", Icon: icons.terminal},
-	{ID: "backend-config", Label: "Backend Config", Group: "Advanced", Icon: icons.sliders},
+	{ID: "appearance", Label: "Appearance", Group: "General",
+		Detail: "Follow the operating system or fix the window to light or dark.", Icon: icons.monitor},
+	{ID: "backend", Label: "Backend", Group: "Engine",
+		Detail: "Run the backend inside this app or connect to an existing one.", Icon: icons.server},
+	{ID: "tailscale", Label: "Tailscale", Group: "Engine",
+		Detail: "Expose the helper or reach a remote backend through Tailscale.", Icon: icons.globe},
+	{ID: "paths", Label: "Paths", Group: "Engine",
+		Detail: "These paths configure the local helper and local native tools.", Icon: icons.folder},
+	{ID: "agent", Label: "Coding Agent", Group: "Agent",
+		Detail: "The agent runs in a native PTY tab on this computer.", Icon: icons.terminal},
+	{ID: "backend-config", Label: "Backend Config", Group: "Advanced",
+		Detail: "Models, features, system prompt, backups and WeChat pairing.", Icon: icons.sliders},
 }
 
 func settingsCategoryLabel(id string) string {
@@ -33,6 +40,15 @@ func settingsCategoryLabel(id string) string {
 		}
 	}
 	return "Settings"
+}
+
+func settingsCategoryDetail(id string) string {
+	for _, category := range settingsCategories {
+		if category.ID == id {
+			return category.Detail
+		}
+	}
+	return ""
 }
 
 // settingKind is how a row's control is drawn.
@@ -200,28 +216,6 @@ func settingsSections(a *desktopApp) []settingSection {
 					Show: isConnect,
 					Buttons: []settingButton{
 						{Label: "Test connection", Primary: true, Action: func() { a.applyProfile(false); a.connect() }},
-					},
-				},
-			},
-		},
-		{
-			Category: "backend",
-			Title:    "Current backend",
-			Rows: []settingRow{
-				{
-					ID: "backend-status", Title: "Status",
-					Kind: settingInfo,
-					Info: func() string { return a.conn.Get() + " · " + a.connDetail.Get() },
-				},
-				{
-					ID: "backend-details", Title: "Details",
-					Kind: settingInfo,
-					Info: func() string {
-						backend := a.sfBackend.Get()
-						if backend.Version == "" {
-							return "Connect to inspect backend features and providers."
-						}
-						return fmt.Sprintf("Botler %s · %s/%s · %d provider(s)", backend.Version, backend.Model.Provider, backend.Model.Model, len(backend.Providers))
 					},
 				},
 			},
@@ -496,61 +490,130 @@ func (a *desktopApp) drawSettingRow(row settingRow) {
 	switch row.Kind {
 	case settingInfo:
 		if row.Title == "" {
-			ui.Text(row.Info).Style(formHelpStyle)
+			a.settingCustomBody(func() { ui.Text(row.Info).Style(formHelpStyle) })
 			return
 		}
-		formRow(row.Title, func() {
-			ui.Text(row.Info)
-			drawRowHelp(row)
-		})
+		a.settingInfoRow(row.Title, row.Info)
 		return
 	case settingCustom:
 		if row.Wide {
-			row.Custom()
+			a.settingCustomBody(row.Custom)
 			return
 		}
-		drawFormRow(row, row.Custom)
+		a.settingRowFrame(row, row.Custom)
 		return
 	}
-	drawFormRow(row, func() {
-		switch row.Kind {
-		case settingText:
-			ui.TextInput(row.Signal).Placeholder(row.Placeholder).Style(settingsField).Label(row.label())
-		case settingToggle:
-			ui.Switch(row.Bool, "").Label(row.label())
-		case settingSelect:
-			ui.SelectNamed(row.Signal, row.Options, row.OptionName).Style(settingsField).Label(row.label())
-		case settingAction:
-			ui.Row().Style(settingsActionRow).Children(func() {
-				for _, button := range row.Buttons {
-					button := button
-					var el ui.Element
-					if button.Primary {
-						el = ui.PrimaryButton(button.Label).OnClick(button.Action)
-					} else {
-						el = ui.Button(button.Label).OnClick(button.Action)
-					}
-					if button.Disabled != nil {
-						el = el.Disabled(button.Disabled)
-					}
-				}
-			})
+	if row.Kind == settingAction {
+		a.settingActionRow(row)
+		return
+	}
+	a.settingRowFrame(row, func() { a.settingControl(row) })
+}
+
+// settingControl draws the control of a text, toggle or select row.
+func (a *desktopApp) settingControl(row settingRow) {
+	switch row.Kind {
+	case settingText:
+		ui.TextInput(row.Signal).Placeholder(row.Placeholder).Style(settingFieldStyle).Label(row.label())
+	case settingToggle:
+		ui.Switch(row.Bool, "").Label(row.label())
+	case settingSelect:
+		ui.SelectNamed(row.Signal, row.Options, row.OptionName).Style(settingFieldStyle).Label(row.label())
+	}
+}
+
+// settingRowDivider draws the hairline between two rows of a card, only
+// when an earlier row of the same section is visible too.
+func settingRowDivider(rows []settingRow, index int) {
+	if index == 0 {
+		return
+	}
+	ui.Box().Style(s.Dynamic(func() s.Attr {
+		for _, prior := range rows[:index] {
+			if prior.visible() {
+				return settingRowDividerStyle
+			}
 		}
+		return s.Of(s.Width(s.Fill), s.Height(0))
+	})).Children(func() {
+		ui.Show(func() bool {
+			for _, prior := range rows[:index] {
+				if prior.visible() {
+					return true
+				}
+			}
+			return false
+		}, func() {
+			ui.Box().Style(settingRowDividerLineStyle)
+		})
 	})
 }
 
-// drawFormRow renders a row with the label column and an optional help
-// line under the control.
-func drawFormRow(row settingRow, control func()) {
-	ui.Row().Style(formRowStyle).Children(func() {
-		ui.Text(row.Title).Style(formLabelStyle)
-		ui.Column().Style(formControlStyle).Children(func() {
-			control()
-			if row.Kind != settingCustom {
-				drawRowHelp(row)
+// settingRowFrame draws a row with the title and help on the left and the
+// control on the right. In a narrow window text and select rows stack the
+// control under the title, so long names never wrap beside the field.
+func (a *desktopApp) settingRowFrame(row settingRow, control func()) {
+	text := func() {
+		ui.Column().Style(settingRowTextStyle).Children(func() {
+			ui.Text(row.Title).Style(settingRowTitleStyle)
+			drawRowHelp(row)
+		})
+	}
+	stackable := row.Kind == settingText || row.Kind == settingSelect
+	ui.Show(func() bool { return stackable && settingsStackedOff() }, func() {
+		ui.Column().Style(settingRowStackedStyle).Children(func() {
+			text()
+			ui.Row().Style(s.Width(s.Fill)).Children(control)
+		})
+	}, func() {
+		ui.Row().Style(settingRowStyle).Children(func() {
+			text()
+			ui.Row().Style(settingRowControlStyle).Children(control)
+		})
+	})
+}
+
+// settingActionRow draws a row whose control is a group of action buttons:
+// the title and help above, the buttons below in a wrapped row, so three
+// buttons never squeeze the title in the narrowest window.
+func (a *desktopApp) settingActionRow(row settingRow) {
+	ui.Column().Style(settingRowStackedStyle).Children(func() {
+		ui.Column().Style(settingRowTextStyle).Children(func() {
+			ui.Text(row.Title).Style(settingRowTitleStyle)
+			drawRowHelp(row)
+		})
+		ui.Row().Style(settingsActionRow).Children(func() {
+			for _, button := range row.Buttons {
+				button := button
+				var el ui.Element
+				if button.Primary {
+					el = ui.PrimaryButton(button.Label).OnClick(button.Action)
+				} else {
+					el = ui.Button(button.Label).OnClick(button.Action)
+				}
+				if button.Disabled != nil {
+					el = el.Disabled(button.Disabled)
+				}
 			}
 		})
 	})
+}
+
+// settingInfoRow draws an informational row: the title on the left, the
+// value on the right, cut from the start with the whole value in a
+// tooltip.
+func (a *desktopApp) settingInfoRow(title string, value func() string) {
+	ui.Row().Style(settingRowStyle).Children(func() {
+		ui.Text(title).Style(settingRowTitleStyle)
+		ui.Spacer()
+		text := ui.Text(value).Style(settingInfoValueStyle).TruncateStart()
+		text.Tooltip(value)
+	})
+}
+
+// settingCustomBody pads a wide custom control inside the section's card.
+func (a *desktopApp) settingCustomBody(body func()) {
+	ui.Column().Style(settingCustomBodyStyle).Children(body)
 }
 
 // drawRowHelp binds the row's help text reactively: HelpFn may read

@@ -17,6 +17,11 @@ var (
 	accentSoft  = tokens.AccentSoft
 	dividerLine = tokens.Divider
 	cardShadow  = s.BoxShadow{Y: 1, Blur: 4, Color: s.LightDark(s.RGBA(0, 0, 0, 0.08), s.RGBA(0, 0, 0, 0.35))}
+	// cardShadowSoft and cardShadowLifted are the two layers of a window
+	// card's shadow: a tight contact shadow and a lifted one, as Mojian's
+	// cards and panes draw them.
+	cardShadowSoft   = s.BoxShadow{Y: 1, Blur: 2, Color: tokens.CardShadow}
+	cardShadowLifted = s.BoxShadow{Y: 6, Blur: 22, Spread: -2, Color: tokens.CardShadow}
 	// shadowDialog is the deeper shadow of modal sheets floating over a
 	// dimmed backdrop.
 	shadowDialog = s.BoxShadow{Y: 14, Blur: 40, Color: s.LightDark(s.RGBA(17, 20, 23, 0.20), s.RGBA(0, 0, 0, 0.62))}
