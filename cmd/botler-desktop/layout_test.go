@@ -352,7 +352,7 @@ func TestPrimaryControlsHaveAccessibleNamesAndNoUntrackedReads(t *testing.T) {
 	}
 	settingsTester := ui.NewTester(app.settingsView, 820, 660)
 	settingsTester.Frame()
-	for _, category := range []string{"backend", "tailscale", "paths", "agent", "backend-config"} {
+	for _, category := range []string{"identity", "backend", "tailscale", "paths", "agent", "backend-config"} {
 		app.settingsCategory.Set(category)
 		settingsTester.Frame()
 		for _, info := range settingsTester.AccessAll() {

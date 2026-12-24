@@ -32,7 +32,7 @@ func TestSettingsRowsHaveUniqueIDs(t *testing.T) {
 			seen[row.ID] = true
 		}
 	}
-	for _, want := range []string{"appearance-mode", "backend-role", "backend-role-note", "data-root", "coding-agent", "coding-agent-note", "primary-model"} {
+	for _, want := range []string{"appearance-mode", "display-name", "avatar", "backend-role", "backend-role-note", "data-root", "coding-agent", "coding-agent-note", "primary-model"} {
 		if !seen[want] {
 			t.Errorf("settings table is missing row %q", want)
 		}
@@ -165,5 +165,21 @@ func TestSettingsRoleSpecificTailscalePages(t *testing.T) {
 	}
 	if !tester.HasText("Connected to botler-cj:8901 via Tailscale") {
 		t.Fatalf("pure client connection target not shown: %v", tester.Texts())
+	}
+}
+
+func TestSavingUnrelatedSettingsDoesNotTouchLoginItem(t *testing.T) {
+	app := testSettingsApp(t)
+	app.sfDisplayName.Set("Alice")
+	app.applyProfile(false)
+	if got := app.toast.Peek().text; got != "Saved" {
+		t.Fatalf("toast = %q, want Saved without a login-item warning", got)
+	}
+	saved, err := desktopclient.LoadProfile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.DisplayName != "Alice" {
+		t.Fatalf("saved display name = %q, want Alice", saved.DisplayName)
 	}
 }

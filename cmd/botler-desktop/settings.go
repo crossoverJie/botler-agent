@@ -106,6 +106,18 @@ func (a *desktopApp) applyAppearancePreference(mode string) {
 	a.setSettingsStatus("Appearance set to " + mode)
 }
 
+// applyDisplayNamePreference persists the chat display name as it is
+// typed, without the reconnect a profile save asks for.
+func (a *desktopApp) applyDisplayNamePreference(name string) {
+	profile := a.profile
+	profile.DisplayName = desktopclient.NormalizeDisplayName(name)
+	if err := desktopclient.SaveProfile(profile); err != nil {
+		a.setSettingsStatus("Display name save failed: " + err.Error())
+		return
+	}
+	a.profile = profile
+}
+
 // applyStatusBarPreference persists the status bar toggle at once, like
 // other desktop preferences.
 func (a *desktopApp) applyStatusBarPreference(on bool) {
@@ -136,6 +148,13 @@ func (a *desktopApp) settingsView() {
 		if prev != value {
 			a.applyStatusBarPreference(value)
 		}
+	})
+	ui.Watch(a.sfDisplayName.Get, func(value, _ string) {
+		normalized := desktopclient.NormalizeDisplayName(value)
+		if normalized == a.profile.DisplayName {
+			return
+		}
+		a.applyDisplayNamePreference(normalized)
 	})
 
 	ui.Box().Style(appRootStyle, backdropStyle()).Children(func() {

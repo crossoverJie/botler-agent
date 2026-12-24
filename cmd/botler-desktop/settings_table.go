@@ -21,6 +21,8 @@ type settingsCategory struct {
 var settingsCategories = []settingsCategory{
 	{ID: "appearance", Label: "Appearance", Group: "General",
 		Detail: "Follow the operating system or fix the window to light or dark.", Icon: icons.monitor},
+	{ID: "identity", Label: "Identity", Group: "General",
+		Detail: "Your name and avatar on the messages you send from the desktop app.", Icon: icons.user},
 	{ID: "backend", Label: "Backend", Group: "Engine",
 		Detail: "Run the backend inside this app or connect to an existing one.", Icon: icons.server},
 	{ID: "tailscale", Label: "Tailscale", Group: "Engine",
@@ -166,6 +168,23 @@ func settingsSections(a *desktopApp) []settingSection {
 					ID: "show-status-bar", Title: "Status bar", Label: "Show status bar",
 					Kind: settingToggle, Bool: a.showStatusBar,
 					Help: "Quiet bottom strip with backend state, model, tokens and project. Off by default.",
+				},
+			},
+		},
+		{
+			Category: "identity",
+			Title:    "Chat identity",
+			Detail:   "Shown on your messages in the desktop chat. Saved on this computer.",
+			Rows: []settingRow{
+				{
+					ID: "display-name", Title: "Display name", Label: "Display name",
+					Kind: settingText, Signal: a.sfDisplayName, Placeholder: "Desktop",
+					Help: "Your name on messages you send. Empty keeps the channel name.",
+				},
+				{
+					ID: "avatar", Title: "Avatar", Wide: true,
+					Kind:   settingCustom,
+					Custom: a.identityAvatarView,
 				},
 			},
 		},

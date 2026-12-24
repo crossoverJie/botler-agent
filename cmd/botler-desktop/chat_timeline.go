@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crossoverJie/botler-agent/internal/desktopclient"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -151,9 +152,9 @@ type chatChannel struct {
 func chatChannelOf(source string) chatChannel {
 	switch strings.ToLower(strings.TrimSpace(source)) {
 	case "telegram":
-		return chatChannel{label: "Telegram", icon: icons.telegram}
+		return chatChannel{label: "Telegram", icon: vendoredIcon("si-telegram")}
 	case "wechat":
-		return chatChannel{label: "WeChat", icon: icons.messageCircle}
+		return chatChannel{label: "WeChat", icon: vendoredIcon("si-wechat")}
 	case "desktop":
 		return chatChannel{label: "Desktop", icon: icons.monitor}
 	case "cli":
@@ -336,21 +337,70 @@ func projectLane(project string) lanePalette {
 func (a *desktopApp) turnHeaderView(message *chatMessage) {
 	channel := chatChannelOf(message.source)
 	ui.Row().Style(turnHeaderStyle).Children(func() {
-		if channel.icon != nil {
-			iconGlyph(channel.icon, 14)
+		ui.Show(a.customIdentityActive, func() {
+			a.userIdentityHeaderView(message, channel)
+		}, func() {
+			a.channelTurnHeaderView(message, channel)
+		})
+	})
+}
+
+// channelTurnHeaderView names the default turn header: the channel glyph
+// and label, the project chip and the copy button.
+func (a *desktopApp) channelTurnHeaderView(message *chatMessage, channel chatChannel) {
+	if channel.icon != nil {
+		iconGlyph(channel.icon, 14)
+	}
+	if channel.label != "" {
+		ui.Text(channel.label).Style(rem(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.TextMuted))
+	}
+	a.turnHeaderTail(message)
+}
+
+// userIdentityHeaderView draws the turn header once the user has set a
+// display name or an avatar: the avatar and name replace the channel
+// glyph, and a non-desktop channel stays named after it as a suffix, so
+// Telegram and WeChat messages still say where they came from.
+func (a *desktopApp) userIdentityHeaderView(message *chatMessage, channel chatChannel) {
+	a.userAvatarView(18)
+	ui.Text(func() string {
+		if name := desktopclient.NormalizeDisplayName(a.sfDisplayName.Get()); name != "" {
+			return name
 		}
 		if channel.label != "" {
-			ui.Text(channel.label).Style(rem(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.TextMuted))
+			return channel.label
 		}
-		if message.project != "" {
-			lane := projectLane(message.project)
-			ui.Box().Style(turnProjectStyle, s.Background(lane.face), s.BorderColor(lane.border)).Children(func() {
-				ui.Text(message.project).Style(rem(11), s.TextColor(lane.text), s.SingleLine(true))
-			})
+		return "You"
+	}).Style(rem(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.TextMuted))
+	ui.Show(func() bool {
+		return desktopclient.NormalizeDisplayName(a.sfDisplayName.Get()) != "" &&
+			channel.label != "" && !isDesktopSource(message.source)
+	}, func() {
+		ui.Text("·").Style(smallFaintStyle)
+		if channel.icon != nil {
+			iconGlyph(channel.icon, 12)
 		}
-		ui.Spacer()
-		a.copyButton(message)
+		ui.Text(channel.label).Style(smallFaintStyle)
 	})
+	a.turnHeaderTail(message)
+}
+
+// turnHeaderTail closes a turn header with the project chip and the copy
+// button of the message that opens the turn.
+func (a *desktopApp) turnHeaderTail(message *chatMessage) {
+	if message.project != "" {
+		lane := projectLane(message.project)
+		ui.Box().Style(turnProjectStyle, s.Background(lane.face), s.BorderColor(lane.border)).Children(func() {
+			ui.Text(message.project).Style(rem(11), s.TextColor(lane.text), s.SingleLine(true))
+		})
+	}
+	ui.Spacer()
+	a.copyButton(message)
+}
+
+// isDesktopSource reports whether a message came from this desktop app.
+func isDesktopSource(source string) bool {
+	return strings.EqualFold(strings.TrimSpace(source), "desktop")
 }
 
 // assistantIdentityView names Botler above every reply, as the turn

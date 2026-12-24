@@ -180,6 +180,10 @@ type desktopApp struct {
 	settingsStatus   *ui.Signal[string]
 	sfAppearance     *ui.Signal[string]
 	showStatusBar    *ui.Signal[bool]
+	sfDisplayName    *ui.Signal[string]
+	sfAvatarKind     *ui.Signal[string]
+	sfAvatarPreset   *ui.Signal[string]
+	avatarRev        *ui.Signal[int]
 	tailscaleURL     *ui.Signal[string]
 	tailscaleInfo    *ui.Signal[string]
 	connectionInfo   *ui.Signal[string]
@@ -294,6 +298,10 @@ func newDesktopApp(profile desktopclient.Profile) *desktopApp {
 		settingsStatus:      signal(""),
 		sfAppearance:        signal(normalizeAppearance(profile.Appearance)),
 		showStatusBar:       signal(profile.ShowStatusBar),
+		sfDisplayName:       signal(profile.DisplayName),
+		sfAvatarKind:        signal(profile.AvatarKind),
+		sfAvatarPreset:      signal(profile.AvatarPreset),
+		avatarRev:           signal(0),
 		tailscaleURL:        signal(""),
 		tailscaleInfo:       signal(""),
 		connectionInfo:      signal(""),
@@ -463,6 +471,9 @@ func (a *desktopApp) profileFromSignals() desktopclient.Profile {
 	profile := a.profile
 	profile.Appearance = normalizeAppearance(a.sfAppearance.Get())
 	profile.ShowStatusBar = a.showStatusBar.Get()
+	profile.DisplayName = desktopclient.NormalizeDisplayName(a.sfDisplayName.Get())
+	profile.AvatarKind = a.sfAvatarKind.Get()
+	profile.AvatarPreset = a.sfAvatarPreset.Get()
 	profile.Role = a.sfRole.Get()
 	profile.ExposeViaTailscale = a.sfExpose.Get()
 	profile.RemoteEndpoint = strings.TrimSpace(a.sfEndpoint.Get())
@@ -482,20 +493,35 @@ func (a *desktopApp) profileFromSignals() desktopclient.Profile {
 }
 
 func (a *desktopApp) applyProfile(reconnect bool) {
+	previous := a.profile
 	profile := a.profileFromSignals()
 	if err := desktopclient.SaveProfile(profile); err != nil {
 		a.setSettingsStatus("Save failed: " + err.Error())
 		return
 	}
 	a.profile = profile
+	if a.sfDisplayName.Peek() != profile.DisplayName {
+		a.sfDisplayName.Set(profile.DisplayName)
+	}
+	if a.sfAvatarKind.Peek() != profile.AvatarKind {
+		a.sfAvatarKind.Set(profile.AvatarKind)
+	}
+	if a.sfAvatarPreset.Peek() != profile.AvatarPreset {
+		a.sfAvatarPreset.Set(profile.AvatarPreset)
+	}
 	if a.win != nil {
 		applyAppearance(profile.Appearance)
 	}
-	if err := mygo.App.SetOpenAtLogin(profile.OpenAtLogin); err != nil {
-		a.setSettingsStatus("Saved, but login-item update failed: " + err.Error())
-	} else {
-		a.setSettingsStatus("Saved")
+	// Only touch the system login item when the preference actually
+	// changed: an unpackaged build cannot register one, and unrelated
+	// saves must not report that as a failure.
+	status := "Saved"
+	if profile.OpenAtLogin != previous.OpenAtLogin {
+		if err := mygo.App.SetOpenAtLogin(profile.OpenAtLogin); err != nil {
+			status = "Saved, but login-item update failed: " + err.Error()
+		}
 	}
+	a.setSettingsStatus(status)
 	if reconnect {
 		a.connectionInfo.Set("")
 		if profile.Role == desktopclient.RoleServerApp {

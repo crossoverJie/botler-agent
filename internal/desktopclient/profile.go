@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"unicode"
 )
 
 // Desktop roles describe what this app is in the deployment:
@@ -17,13 +18,33 @@ const (
 	RoleClient      = "client"
 )
 
+// AvatarKind selects which picture the desktop app shows as the user's
+// avatar: a bundled icon preset ("preset") or an uploaded picture
+// ("image"). Empty is the default channel glyph.
+const (
+	AvatarKindPreset = "preset"
+	AvatarKindImage  = "image"
+)
+
+// MaxDisplayNameRunes bounds the user's display name, long enough for a
+// full name and short enough for the chat header.
+const MaxDisplayNameRunes = 40
+
 // Profile is the non-secret local configuration of one desktop client.
 type Profile struct {
 	// Appearance is the desktop appearance preference: "system" (default),
 	// "light" or "dark".
 	Appearance string `json:"appearance,omitempty"`
 	// ShowStatusBar shows the quiet bottom status strip on the main window.
-	ShowStatusBar      bool   `json:"show_status_bar,omitempty"`
+	ShowStatusBar bool `json:"show_status_bar,omitempty"`
+	// DisplayName names the user on their own messages in the desktop
+	// chat; empty keeps the channel name.
+	DisplayName string `json:"display_name,omitempty"`
+	// AvatarKind is "", "preset" or "image"; AvatarPreset names a bundled
+	// icon when AvatarKind is "preset". Uploaded images live at
+	// AvatarImagePath, never at a path stored here.
+	AvatarKind         string `json:"avatar_kind,omitempty"`
+	AvatarPreset       string `json:"avatar_preset,omitempty"`
 	Role               string `json:"role"`
 	ExposeViaTailscale bool   `json:"expose_via_tailscale"`
 	RuntimeFile        string `json:"runtime_file"`
@@ -61,6 +82,31 @@ func ProfilePath() string { return filepath.Join(DesktopConfigDir(), "config.jso
 
 // CachePath is the persisted 200-message offline cache location.
 func CachePath() string { return filepath.Join(DesktopConfigDir(), "cache.json") }
+
+// AvatarImagePath is where an uploaded avatar is kept, copied and
+// normalized on upload so the original file can move or disappear.
+func AvatarImagePath() string { return filepath.Join(DesktopConfigDir(), "avatar.png") }
+
+// NormalizeDisplayName cleans a display name: line breaks and tabs become
+// spaces, control characters are dropped, runs of whitespace collapse and
+// the result is capped at MaxDisplayNameRunes.
+func NormalizeDisplayName(value string) string {
+	var b strings.Builder
+	for _, r := range value {
+		switch {
+		case r == '\n' || r == '\r' || r == '\t':
+			b.WriteRune(' ')
+		case unicode.IsControl(r):
+		default:
+			b.WriteRune(r)
+		}
+	}
+	name := strings.Join(strings.Fields(b.String()), " ")
+	if runes := []rune(name); len(runes) > MaxDisplayNameRunes {
+		name = strings.TrimSpace(string(runes[:MaxDisplayNameRunes]))
+	}
+	return name
+}
 
 func homeDir() string {
 	home, _ := os.UserHomeDir()
@@ -123,6 +169,16 @@ func LoadProfile() (Profile, error) {
 func completeProfile(profile, defaults Profile) Profile {
 	if profile.Appearance == "" {
 		profile.Appearance = defaults.Appearance
+	}
+	profile.DisplayName = NormalizeDisplayName(profile.DisplayName)
+	switch {
+	case profile.AvatarKind == AvatarKindPreset && strings.TrimSpace(profile.AvatarPreset) != "":
+		profile.AvatarPreset = strings.TrimSpace(profile.AvatarPreset)
+	case profile.AvatarKind == AvatarKindImage:
+		profile.AvatarPreset = ""
+	default:
+		profile.AvatarKind = ""
+		profile.AvatarPreset = ""
 	}
 	if !validRole(profile.Role) {
 		profile.Role = defaults.Role

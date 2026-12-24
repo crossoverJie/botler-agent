@@ -182,3 +182,61 @@ func TestUtilityPathsAndAPIError(t *testing.T) {
 		t.Fatal("APIError must satisfy errors.As")
 	}
 }
+
+func TestNormalizeDisplayName(t *testing.T) {
+	cases := []struct {
+		in, want string
+	}{
+		{"", ""},
+		{"   ", ""},
+		{"  Alice  ", "Alice"},
+		{"Alice\nBob", "Alice Bob"},
+		{"A\tB\x00C", "A BC"},
+		{"张三", "张三"},
+		{strings.Repeat("x", 50), strings.Repeat("x", MaxDisplayNameRunes)},
+	}
+	for _, tc := range cases {
+		if got := NormalizeDisplayName(tc.in); got != tc.want {
+			t.Errorf("NormalizeDisplayName(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestProfileIdentityRoundTrip(t *testing.T) {
+	t.Setenv("BOTLER_DESKTOP_CONFIG_DIR", t.TempDir())
+	if AvatarImagePath() != filepath.Join(DesktopConfigDir(), "avatar.png") {
+		t.Fatalf("AvatarImagePath = %q, want under the desktop config dir", AvatarImagePath())
+	}
+	profile := DefaultProfile()
+	profile.DisplayName = "  Alice \n "
+	profile.AvatarKind = AvatarKindPreset
+	profile.AvatarPreset = "cat"
+	if err := SaveProfile(profile); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadProfile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.DisplayName != "Alice" || got.AvatarKind != AvatarKindPreset || got.AvatarPreset != "cat" {
+		t.Fatalf("identity round trip = %q %q/%q", got.DisplayName, got.AvatarKind, got.AvatarPreset)
+	}
+
+	profile.AvatarKind = AvatarKindImage
+	profile.AvatarPreset = "cat"
+	if err := SaveProfile(profile); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = LoadProfile(); err != nil || got.AvatarKind != AvatarKindImage || got.AvatarPreset != "" {
+		t.Fatalf("image avatar normalized to %q/%q, err=%v", got.AvatarKind, got.AvatarPreset, err)
+	}
+
+	profile.AvatarKind = "bogus"
+	profile.AvatarPreset = "cat"
+	if err := SaveProfile(profile); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = LoadProfile(); err != nil || got.AvatarKind != "" || got.AvatarPreset != "" {
+		t.Fatalf("unknown avatar kind normalized to %q/%q, err=%v", got.AvatarKind, got.AvatarPreset, err)
+	}
+}
