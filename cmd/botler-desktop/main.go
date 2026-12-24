@@ -70,7 +70,11 @@ func main() {
 				app.profile.WindowWidth = width
 				app.profile.WindowHeight = height
 			}
+			syncShellRadius(app.win, app.mainShellRadius)
 		})
+		syncShellRadius(app.win, app.mainShellRadius)
+		app.win.OnEnterFullScreen(func() { syncShellRadius(app.win, app.mainShellRadius) })
+		app.win.OnLeaveFullScreen(func() { syncShellRadius(app.win, app.mainShellRadius) })
 		app.win.OnClosed(func() {
 			if app.win != nil && !app.win.IsDestroyed() {
 				if width, height := app.win.Size(); width > 0 && height > 0 {
@@ -126,7 +130,7 @@ func (a *desktopApp) openSettings() {
 		a.settingsWin.Focus()
 		return
 	}
-	a.settingsWin = mygo.NewWindow(mygo.WindowOptions{
+	win := mygo.NewWindow(mygo.WindowOptions{
 		Title:           "Botler Settings",
 		Width:           820,
 		Height:          660,
@@ -137,7 +141,12 @@ func (a *desktopApp) openSettings() {
 		BackgroundColor: windowBackground,
 		Content:         ui.View(a.settingsView),
 	})
-	a.settingsWin.OnClosed(func() { a.settingsWin = nil })
+	a.settingsWin = win
+	syncShellRadius(win, a.settingsShellRadius)
+	win.OnResize(func() { syncShellRadius(win, a.settingsShellRadius) })
+	win.OnEnterFullScreen(func() { syncShellRadius(win, a.settingsShellRadius) })
+	win.OnLeaveFullScreen(func() { syncShellRadius(win, a.settingsShellRadius) })
+	win.OnClosed(func() { a.settingsWin = nil })
 }
 
 func (a *desktopApp) shutdown() {

@@ -88,6 +88,11 @@ type desktopApp struct {
 
 	win         *mygo.Window
 	settingsWin *mygo.Window
+	// mainShellRadius and settingsShellRadius are the radii the windows'
+	// shell cards draw with, kept concentric with the window's corners
+	// (see shellCardRadius). Without a window (tests) they stay cardRadius.
+	mainShellRadius     *ui.Signal[float32]
+	settingsShellRadius *ui.Signal[float32]
 	// uiPost runs background updates on the UI loop; tests replace it
 	// to receive them without a window.
 	uiPost      func(func())
@@ -218,12 +223,29 @@ func valueSignal[T any](value T) *ui.Signal[T] {
 	return ui.NewSignalFunc(value, nil)
 }
 
+// syncShellRadius matches sig to the corners win is drawn with, so the
+// window's shell cards stay concentric with them. A window that is not
+// created yet or is gone leaves the base radius in place.
+func syncShellRadius(win *mygo.Window, sig *ui.Signal[float32]) {
+	if win == nil || win.IsDestroyed() {
+		return
+	}
+	win.Update(func() {
+		if win.IsDestroyed() {
+			return
+		}
+		sig.Set(shellCardRadius(win.CornerRadius()))
+	})
+}
+
 func newDesktopApp(profile desktopclient.Profile) *desktopApp {
 	ctx, cancel := context.WithCancel(context.Background())
 	app := &desktopApp{
 		rootCtx:             ctx,
 		cancel:              cancel,
 		profile:             profile,
+		mainShellRadius:     signal(float32(cardRadius)),
+		settingsShellRadius: signal(float32(cardRadius)),
 		cache:               desktopclient.NewCacheStore(desktopclient.CachePath()),
 		conn:                signal("Offline"),
 		connDetail:          signal("Not connected"),

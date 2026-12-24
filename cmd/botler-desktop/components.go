@@ -26,8 +26,12 @@ const (
 // a padded row holding a sidebar card, a content card and the gaps between
 // them, plus the optional status bar along the bottom.
 const (
-	layoutGap               = 8
-	windowRadius            = 10
+	layoutGap = 8
+	// cardRadius is the base corner radius of the cards: the page cards
+	// (settings groups) keep it, and the shell cards fall back to it when
+	// the window's own corners are not large enough to round them
+	// concentrically.
+	cardRadius              = 10
 	mainSidebarWidth        = 238
 	settingsRailWidth       = 216
 	settingsContentMaxWidth = 660
@@ -41,11 +45,13 @@ var (
 	pageColumn = s.Of(s.Width(s.Fill), s.Grow(1), s.MinHeight(0))
 	pageBody   = s.Of(s.Width(s.Fill), s.Grow(1), s.MinHeight(0))
 
-	// cardSurfaceStyle is the face of every window container: the main
-	// sidebar, the main content and the settings rail share one card look
-	// (radius 10, hairline rim, two soft shadows and clipped corners).
+	// cardSurfaceStyle is the face of every shell window container: the
+	// main sidebar, the main content and the settings rail share one card
+	// look (hairline rim, two soft shadows and clipped corners). Each
+	// window applies the radius itself from its own corners, so the cards
+	// stay concentric with them (see shellCardRadius).
 	cardSurfaceStyle = s.Of(s.Background(tokens.Card), s.BorderWidth(1), s.BorderColor(tokens.CardBorder),
-		s.Radius(windowRadius), s.Overflow(s.Clip), s.Shadow(cardShadowSoft), s.Shadow(cardShadowLifted))
+		s.Overflow(s.Clip), s.Shadow(cardShadowSoft), s.Shadow(cardShadowLifted))
 	contentRowStyle = s.Of(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Direction(s.Horizontal),
 		s.Align(s.Stretch), s.Padding(layoutGap), s.Gap(layoutGap))
 	sidebarListStyle = s.Of(s.Width(s.Fill), s.Grow(1), s.Background(s.Transparent), s.Padding(6, 8))
@@ -88,7 +94,7 @@ var (
 	// of one section, each row with its title and help on the left and its
 	// control on the right.
 	settingCardStyle = s.Of(s.Width(s.Fill), s.Background(tokens.Card), s.BorderWidth(1), s.BorderColor(tokens.CardBorder),
-		s.Radius(windowRadius), s.Overflow(s.Clip), s.Shadow(cardShadowSoft))
+		s.Radius(cardRadius), s.Overflow(s.Clip), s.Shadow(cardShadowSoft))
 	settingRowStyle            = s.Of(s.Width(s.Fill), s.MinHeight(52), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(16), s.Padding(8, 16), s.NoShrink(true))
 	settingRowStackedStyle     = s.Of(s.Width(s.Fill), s.Direction(s.Vertical), s.Gap(10), s.Padding(12, 16), s.NoShrink(true))
 	settingRowTextStyle        = s.Of(s.Grow(1), s.MinWidth(0), s.Gap(2))
@@ -121,6 +127,19 @@ var pageTitles = map[string]string{
 	"search":   "Search",
 	"data":     "Data",
 	"activity": "Activity",
+}
+
+// shellCardRadius is the corner radius of the window's shell cards (the
+// main sidebar, the content card and the settings rail): concentric with
+// the window's own corners, layoutGap inside them, so the backdrop shows an
+// even band around their arcs. A window that does not round its corners
+// more than the base radius (full screen, older macOS, Linux) keeps
+// cardRadius.
+func shellCardRadius(windowCorner float64) float32 {
+	if inner := float32(windowCorner) - layoutGap; inner > cardRadius {
+		return inner
+	}
+	return cardRadius
 }
 
 func pageTitle(id string) string {

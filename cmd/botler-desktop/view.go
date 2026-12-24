@@ -59,7 +59,7 @@ func (a *desktopApp) view() {
 // contentCardView draws the right-hand card: the connection banner and the
 // page in view (or the local agent terminal tab).
 func (a *desktopApp) contentCardView() {
-	ui.Column().Style(contentCardStyle).Children(func() {
+	ui.Column().Style(contentCardStyle, s.Radius(a.mainShellRadius)).Children(func() {
 		a.connectionBanner()
 		ui.Show(a.terminalOpen, a.terminalView, func() {
 			ui.Show(func() bool { return a.nav.Get() == "chat" }, a.chatView)
@@ -71,7 +71,7 @@ func (a *desktopApp) contentCardView() {
 }
 
 func (a *desktopApp) sidebarView() {
-	ui.Column().Style(mainSidebarCardStyle).Children(func() {
+	ui.Column().Style(mainSidebarCardStyle, s.Radius(a.mainShellRadius)).Children(func() {
 		ui.Sidebar(a.nav, func() {
 			ui.SidebarSection("Conversation", nil, func() {
 				ui.SidebarItem("chat", icons.chat, pageTitle("chat"))

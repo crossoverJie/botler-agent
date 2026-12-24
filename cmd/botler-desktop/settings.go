@@ -11,7 +11,7 @@ import (
 )
 
 var (
-	settingsContentRowStyle = s.Of(contentRowStyle, s.Padding(layoutGap, 12, 12, layoutGap), s.Gap(12))
+	settingsContentRowStyle = s.Of(contentRowStyle, s.Padding(layoutGap, 12, layoutGap, layoutGap), s.Gap(12))
 	settingsRailCardStyle   = s.Of(cardSurfaceStyle, s.Width(settingsRailWidth), s.Height(s.Fill), s.NoShrink(true))
 	settingsMainColumn      = s.Of(s.Grow(1), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0))
 	settingsScroll          = s.Of(s.Width(s.Fill), s.Grow(1), s.MinHeight(0))
@@ -178,7 +178,7 @@ func (a *desktopApp) settingsView() {
 // same sidebar card and header metrics as the main window's navigation, so
 // both windows line up at the top left.
 func (a *desktopApp) settingsRailView() {
-	ui.Column().Style(settingsRailCardStyle).Children(func() {
+	ui.Column().Style(settingsRailCardStyle, s.Radius(a.settingsShellRadius)).Children(func() {
 		ui.Sidebar(a.settingsCategory, func() {
 			for _, group := range settingsGroups() {
 				ui.SidebarSection(group, nil, func() {
