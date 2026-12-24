@@ -197,7 +197,6 @@ type desktopApp struct {
 	sfDataRoot       *ui.Signal[string]
 	sfConfigDir      *ui.Signal[string]
 	sfHomeDir        *ui.Signal[string]
-	sfCodingAgent    *ui.Signal[string]
 	sfOpenAtLogin    *ui.Signal[bool]
 	sfSystemPrompt   *ui.Signal[string]
 	sfBackups        *ui.Signal[[]control.BackupEntry]
@@ -206,6 +205,16 @@ type desktopApp struct {
 	sfWeChat         *ui.Signal[desktopclient.WeChatStatus]
 	sfBackend        *ui.Signal[desktopclient.Settings]
 
+	// agentPaths is the resolved command path of each installed built-in
+	// agent, keyed by agent ID, as the login shell's PATH resolves it.
+	agentPaths    *ui.Signal[map[string]string]
+	agentShown    map[string]*ui.Signal[bool]
+	agentOff      *ui.Signal[bool]
+	agentPicker   *ui.Signal[bool]
+	agentScanning bool
+	// agentLauncher replaces opening the terminal tab in tests.
+	agentLauncher func(localAgent)
+
 	terminalOpen    *ui.Signal[bool]
 	terminalExited  *ui.Signal[bool]
 	terminalTitle   *ui.Signal[string]
@@ -213,6 +222,9 @@ type desktopApp struct {
 	terminalError   *ui.Signal[string]
 	terminalSeq     int
 	terminal        *terminalSession
+	// terminalAgent is the agent the open terminal tab was started with,
+	// so Run again and Retry relaunch the same one.
+	terminalAgent localAgent
 
 	// toast is the brief bottom-center confirmation of the active window;
 	// toastSeq rejects the expiry timer of a toast replaced mid-flight.
@@ -315,7 +327,6 @@ func newDesktopApp(profile desktopclient.Profile) *desktopApp {
 		sfDataRoot:          signal(profile.DataRoot),
 		sfConfigDir:         signal(profile.ConfigDir),
 		sfHomeDir:           signal(profile.BotlerHomeDir),
-		sfCodingAgent:       signal(profile.CodingAgent),
 		sfOpenAtLogin:       signal(profile.OpenAtLogin),
 		sfSystemPrompt:      signal(""),
 		sfBackups:           valueSignal([]control.BackupEntry{}),
@@ -323,18 +334,30 @@ func newDesktopApp(profile desktopclient.Profile) *desktopApp {
 		sfPairState:         signal("idle"),
 		sfWeChat:            valueSignal(desktopclient.WeChatStatus{}),
 		sfBackend:           valueSignal(desktopclient.Settings{}),
+		agentPaths:          valueSignal(map[string]string{}),
+		agentOff:            signal(false),
+		agentPicker:         signal(false),
 		terminalOpen:        signal(false),
 		terminalExited:      signal(false),
-		terminalTitle:       signal("Local coding agent"),
+		terminalTitle:       signal("Local Agent"),
 		terminalPrepare:     signal(false),
 		terminalError:       signal(""),
 		toast:               signal(toastState{}),
+	}
+	hiddenAgents := map[string]bool{}
+	for _, id := range profile.HiddenAgents {
+		hiddenAgents[id] = true
+	}
+	app.agentShown = make(map[string]*ui.Signal[bool], len(localAgents))
+	for _, agent := range localAgents {
+		app.agentShown[agent.ID] = signal(!hiddenAgents[agent.ID])
 	}
 	app.pal.Label = "Commands"
 	return app
 }
 
 func (a *desktopApp) bootstrap() {
+	a.detectAgentsAsync()
 	a.loadCachedTimeline()
 	a.loadProjectsLocal()
 	if a.profile.Role == desktopclient.RoleServerApp {
@@ -484,7 +507,7 @@ func (a *desktopApp) profileFromSignals() desktopclient.Profile {
 	profile.DataRoot = desktopclient.ExpandPath(a.sfDataRoot.Get())
 	profile.ConfigDir = desktopclient.ExpandPath(a.sfConfigDir.Get())
 	profile.BotlerHomeDir = desktopclient.ExpandPath(a.sfHomeDir.Get())
-	profile.CodingAgent = strings.TrimSpace(a.sfCodingAgent.Get())
+	profile.HiddenAgents = a.hiddenAgentIDs()
 	profile.OpenAtLogin = a.sfOpenAtLogin.Get()
 	if profile.ConfigDir != "" {
 		profile.RuntimeFile = filepath.Join(profile.ConfigDir, "desktop-runtime.json")

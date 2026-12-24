@@ -114,7 +114,7 @@ func (a *desktopApp) installMenu() {
 		{Role: mygo.RoleEditMenu},
 		{Label: "Botler", Submenu: []*mygo.MenuItem{
 			{Label: "Settings…", Accelerator: "CmdOrCtrl+,", Click: func(*mygo.MenuItem, *mygo.Window) { a.openSettings() }},
-			{Label: "Run Agent", Accelerator: "CmdOrCtrl+Shift+A", Click: func(*mygo.MenuItem, *mygo.Window) { a.runLocalAgent() }},
+			{Label: "Run Agent", Click: func(*mygo.MenuItem, *mygo.Window) { a.pickLocalAgent() }},
 			{Label: "Reconnect", Click: func(*mygo.MenuItem, *mygo.Window) { a.retryConnection() }},
 			mygo.Separator(),
 			{Role: mygo.RoleQuit},
@@ -125,6 +125,7 @@ func (a *desktopApp) installMenu() {
 }
 
 func (a *desktopApp) openSettings() {
+	a.detectAgentsAsync()
 	if a.settingsWin != nil && !a.settingsWin.IsDestroyed() {
 		a.settingsWin.Show()
 		a.settingsWin.Focus()

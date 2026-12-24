@@ -308,18 +308,6 @@ func toolbarIconButton(ico *ui.SVG, label string, onClick func()) ui.Element {
 	return el
 }
 
-// toolbarTextButton is an icon-and-label button for the title bar's action
-// pill. Its label matches the backend chip's text so the two pills share
-// one type scale.
-func toolbarTextButton(ico *ui.SVG, label string, onClick func()) ui.Element {
-	el := ui.ButtonBase().Label(label).Tooltip(label).OnClick(onClick).Style(toolbarButtonStyle)
-	el.Children(func() {
-		iconGlyph(ico, 15)
-		ui.Text(label).Style(rem(12), s.FontWeight(s.Medium), s.TextColor(tokens.Text), s.SingleLine(true), s.NoShrink(true))
-	})
-	return el
-}
-
 func formHelp[V ui.StringValue](text V) {
 	ui.Text(text).Style(formHelpStyle)
 }

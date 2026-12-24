@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/base64"
+	"reflect"
 	"strings"
 
 	"github.com/crossoverJie/botler-agent/internal/control"
@@ -84,7 +85,7 @@ func (a *desktopApp) loadWechatAsync() {
 
 // settingsDirty reports whether the form differs from the saved profile.
 func (a *desktopApp) settingsDirty() bool {
-	return a.profileFromSignals() != a.profile
+	return !reflect.DeepEqual(a.profileFromSignals(), a.profile)
 }
 
 // applyAppearancePreference persists and applies an appearance change at

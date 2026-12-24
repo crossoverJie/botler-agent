@@ -67,3 +67,33 @@ func TestGoldenChatTimeline(t *testing.T) {
 	tester.Frame()
 	golden.Match(t, tester, "testdata/golden/chat_timeline.png", goldenTolerance())
 }
+
+func TestGoldenAgentPicker(t *testing.T) {
+	app := testAgentApp(t)
+	app.agentPaths.Set(map[string]string{
+		"claude-code": "/opt/homebrew/bin/claude",
+		"codex":       "/opt/homebrew/bin/codex",
+		"opencode":    "/opt/homebrew/bin/opencode",
+		"pi":          "/Users/me/.npm-global/bin/pi",
+		"copilot":     "/opt/homebrew/bin/copilot",
+		"codebuddy":   "/Users/me/.npm-global/bin/codebuddy",
+	})
+	app.agentPicker.Set(true)
+	tester := goldenTester(t, app.view, 1180, 780)
+	tester.Frame()
+	golden.Match(t, tester, "testdata/golden/agent_picker.png", goldenTolerance())
+}
+
+func TestGoldenSettingsAgents(t *testing.T) {
+	app := testAgentApp(t)
+	app.agentPaths.Set(map[string]string{
+		"claude-code": "/opt/homebrew/bin/claude",
+		"codex":       "/opt/homebrew/bin/codex",
+		"opencode":    "/opt/homebrew/bin/opencode",
+		"pi":          "/Users/me/.npm-global/bin/pi",
+	})
+	app.settingsCategory.Set("agent")
+	tester := goldenTester(t, app.settingsView, 820, 660)
+	tester.Frame()
+	golden.Match(t, tester, "testdata/golden/settings_agents.png", goldenTolerance())
+}

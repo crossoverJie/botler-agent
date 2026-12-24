@@ -32,7 +32,7 @@ func TestSettingsRowsHaveUniqueIDs(t *testing.T) {
 			seen[row.ID] = true
 		}
 	}
-	for _, want := range []string{"appearance-mode", "display-name", "avatar", "backend-role", "backend-role-note", "data-root", "coding-agent", "coding-agent-note", "primary-model"} {
+	for _, want := range []string{"appearance-mode", "display-name", "avatar", "backend-role", "backend-role-note", "data-root", "agents-list", "agents-rescan", "primary-model"} {
 		if !seen[want] {
 			t.Errorf("settings table is missing row %q", want)
 		}

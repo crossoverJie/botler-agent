@@ -41,7 +41,7 @@ func TestProfileRoundTrip(t *testing.T) {
 	profile.TailscaleNode = "botler-home"
 	profile.TailscaleOwner = "owner@example.com"
 	profile.DataRoot = "/tmp/data"
-	profile.CodingAgent = "claude"
+	profile.HiddenAgents = []string{"pi", "copilot"}
 	profile.Appearance = "dark"
 	profile.ShowStatusBar = true
 	profile.WindowWidth = 1300
@@ -55,7 +55,8 @@ func TestProfileRoundTrip(t *testing.T) {
 	if got.Role != RoleServerApp || !got.ExposeViaTailscale ||
 		got.TailscaleNode != "botler-home" || got.TailscaleOwner != "owner@example.com" ||
 		got.RemoteEndpoint != "botler-cj:8901" || got.TailscaleClient != "botler-office" ||
-		got.DataRoot != "/tmp/data" || got.CodingAgent != "claude" || got.Appearance != "dark" || !got.ShowStatusBar || got.WindowWidth != 1300 {
+		got.DataRoot != "/tmp/data" || len(got.HiddenAgents) != 2 || got.HiddenAgents[0] != "pi" || got.HiddenAgents[1] != "copilot" ||
+		got.Appearance != "dark" || !got.ShowStatusBar || got.WindowWidth != 1300 {
 		t.Fatalf("profile round trip mismatch: %+v", got)
 	}
 	t.Setenv("BOTLER_CONFIG_DIR", got.ConfigDir)

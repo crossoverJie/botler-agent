@@ -30,7 +30,25 @@ func defaultShell() string {
 	return "/bin/sh"
 }
 
-func (a *desktopApp) runLocalAgent() {
+// runLocalAgent opens the chosen built-in agent in the local terminal tab.
+// The login shell inherits DATA_ROOT and BOTLER_CONFIG_DIR and starts in
+// DATA_ROOT, so the agent works against the data projects.
+// agentLaunchCommand runs command through an interactive login shell, the
+// way a terminal window starts: the shell's rc files load PATH entries such
+// as fnm/nvm/volta node versions and aliases that a non-interactive shell
+// would miss (for example CodeBuddy needs the node from the shell rc).
+func agentLaunchCommand(shell, command string) []string {
+	if runtime.GOOS == "windows" {
+		return []string{shell, "-NoLogo", "-NoExit", "-Command", command}
+	}
+	return []string{shell, "-lic", "exec " + command}
+}
+
+func (a *desktopApp) runLocalAgent(agent localAgent) {
+	if agent.Bin == "" {
+		return
+	}
+	a.terminalAgent = agent
 	if a.terminal != nil {
 		a.terminal.term.Close()
 		a.terminal = nil
@@ -41,7 +59,7 @@ func (a *desktopApp) runLocalAgent() {
 	a.terminalExited.Set(false)
 	a.terminalPrepare.Set(true)
 	a.terminalError.Set("")
-	a.terminalTitle.Set("Preparing local agent")
+	a.terminalTitle.Set("Preparing " + agent.Name)
 	go func() {
 		_, err := terminal.LibraryPath()
 		a.win.Update(func() {
@@ -60,10 +78,8 @@ func (a *desktopApp) runLocalAgent() {
 }
 
 func (a *desktopApp) startLocalAgent() {
-	command := strings.TrimSpace(a.sfCodingAgent.Peek())
-	if command == "" {
-		command = "codex"
-	}
+	agent := a.terminalAgent
+	command := agent.Bin
 	dir := strings.TrimSpace(a.profile.DataRoot)
 	if dir == "" {
 		dir, _ = os.UserHomeDir()
@@ -73,13 +89,7 @@ func (a *desktopApp) startLocalAgent() {
 			dir = home
 		}
 	}
-	shell := defaultShell()
-	var launch []string
-	if runtime.GOOS == "windows" {
-		launch = []string{shell, "-NoLogo", "-NoExit", "-Command", command}
-	} else {
-		launch = []string{shell, "-lc", "exec " + command}
-	}
+	launch := agentLaunchCommand(defaultShell(), command)
 	env := []string{
 		"DATA_ROOT=" + a.profile.DataRoot,
 		"BOTLER_CONFIG_DIR=" + a.profile.ConfigDir,
@@ -91,7 +101,7 @@ func (a *desktopApp) startLocalAgent() {
 		OnExit: func(code int) {
 			a.win.Update(func() {
 				a.terminalExited.Set(true)
-				a.terminalTitle.Set(fmt.Sprintf("%s · exited (%d)", command, code))
+				a.terminalTitle.Set(fmt.Sprintf("%s · exited (%d)", agent.Name, code))
 			})
 		},
 	})
@@ -102,7 +112,7 @@ func (a *desktopApp) startLocalAgent() {
 	}
 	a.terminal = &terminalSession{term: term, command: command, dir: dir}
 	a.terminalExited.Set(false)
-	a.terminalTitle.Set(command + " · " + dir)
+	a.terminalTitle.Set(agent.Name + " · " + dir)
 }
 
 func (a *desktopApp) terminalView() {
@@ -115,7 +125,7 @@ func (a *desktopApp) terminalView() {
 					ui.Text(a.terminal.dir).Style(smallMutedStyle).Style(s.SingleLine(true))
 				})
 				ui.Show(a.terminalExited, func() {
-					iconTextButton(icons.refresh, "Run again", a.runLocalAgent)
+					iconTextButton(icons.refresh, "Run again", func() { a.launchAgent(a.terminalAgent) })
 				})
 				iconTextButton(icons.stop, "Stop", a.stopAgent).Disabled(a.terminalExited)
 				ui.Button("Close tab").OnClick(a.closeAgentTab)
@@ -132,13 +142,13 @@ func (a *desktopApp) terminalView() {
 	})
 	ui.Show(func() bool { return a.terminalViewState() == "preparing" }, func() {
 		ui.Column().Key("terminal:preparing").Style(pageColumn, motionPage, pageEnter, pageExit).Children(func() {
-			pageHeader("Local Agent", "Local coding agent", nil)
+			pageHeader("Local Agent", "Runs in a native terminal on this computer", nil)
 			emptyStateView(icons.terminal, "Preparing the local terminal...", "Loading the Ghostty terminal runtime.", "Close tab", a.closeAgentTab)
 		})
 	})
 	ui.Show(func() bool { return a.terminalViewState() == "error" }, func() {
 		ui.Column().Key("terminal:error").Style(pageColumn, motionPage, pageEnter, pageExit).Children(func() {
-			pageHeader("Local Agent", "Local coding agent", nil)
+			pageHeader("Local Agent", "Runs in a native terminal on this computer", nil)
 			ui.Column().Style(emptyStateStyle).Children(func() {
 				ui.Box().Style(emptyIconWrap).Children(func() {
 					ui.Icon(icons.alert).Style(s.Width(22), s.Height(22), s.TextColor(s.Palette.Danger))
@@ -146,7 +156,7 @@ func (a *desktopApp) terminalView() {
 				ui.Text("Could not start the local agent").Style(rem(16), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
 				ui.Text(a.terminalError).Style(mutedTextStyle, s.TextAlign(s.Center), s.MaxWidth(440))
 				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-					ui.PrimaryButton("Retry").OnClick(a.runLocalAgent)
+					ui.PrimaryButton("Retry").OnClick(func() { a.launchAgent(a.terminalAgent) })
 					ui.Button("Close tab").OnClick(a.closeAgentTab)
 				})
 			})
@@ -154,8 +164,8 @@ func (a *desktopApp) terminalView() {
 	})
 	ui.Show(func() bool { return a.terminalViewState() == "empty" }, func() {
 		ui.Column().Key("terminal:empty").Style(pageColumn, motionPage, pageEnter, pageExit).Children(func() {
-			pageHeader("Local Agent", "Local coding agent", nil)
-			emptyStateView(icons.terminal, "No local coding agent is running.", "", "Run Agent", a.runLocalAgent)
+			pageHeader("Local Agent", "Runs in a native terminal on this computer", nil)
+			emptyStateView(icons.terminal, "No local agent is running.", "", "Run Agent", a.pickLocalAgent)
 		})
 	})
 }
@@ -180,7 +190,11 @@ func (a *desktopApp) stopAgent() {
 		return
 	}
 	a.terminal.term.Send([]byte{3})
-	a.terminalTitle.Set(a.terminal.command + " · stopping")
+	name := a.terminalAgent.Name
+	if name == "" {
+		name = a.terminal.command
+	}
+	a.terminalTitle.Set(name + " · stopping")
 }
 
 func (a *desktopApp) closeTerminalOnly() {

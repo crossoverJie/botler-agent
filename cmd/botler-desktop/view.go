@@ -52,6 +52,7 @@ func (a *desktopApp) view() {
 		})
 	})
 	a.paletteView()
+	a.agentPickerView()
 	a.imagePreviewView()
 	a.toastView(toastScopeMain)
 }
@@ -121,8 +122,7 @@ func (a *desktopApp) topBarView() {
 						Disabled(func() bool { return !a.isOnline() })
 					refresh.Tooltip("Refresh timeline")
 				})
-				run := toolbarTextButton(icons.terminal, "Run Agent", a.runLocalAgent).Disabled(a.terminalOpen)
-				run.Tooltip("Run Agent (⌘⇧A)")
+				toolbarIconButton(icons.terminal, "Run Agent", a.pickLocalAgent).Disabled(a.terminalOpen)
 				cmd := toolbarIconButton(icons.command, "Open command palette", func() { a.pal.Open.Set(true) })
 				cmd.Tooltip("Command palette (⌘K)")
 			}).Label("Page actions").Style(s.Padding(0), s.Gap(2))

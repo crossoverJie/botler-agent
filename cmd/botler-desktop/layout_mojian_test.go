@@ -186,6 +186,9 @@ func TestTopBarActionsShareTheConnectionChipCenter(t *testing.T) {
 	if run, refresh := buttons["Run Agent"], buttons["Refresh timeline"]; run.H != refresh.H {
 		t.Errorf("action buttons differ in height: run=%+v refresh=%+v", run, refresh)
 	}
+	if run, refresh, cmd := buttons["Run Agent"], buttons["Refresh timeline"], buttons["Open command palette"]; run.W != refresh.W || run.W != cmd.W {
+		t.Errorf("icon-only action buttons differ in width: run=%+v refresh=%+v cmd=%+v", run, refresh, cmd)
+	}
 }
 
 // TestBackendSettingsDoesNotRepeatConnectionSummary pins that the Backend

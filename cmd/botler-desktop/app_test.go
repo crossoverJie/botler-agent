@@ -47,7 +47,7 @@ func TestSettingsWindowRenders(t *testing.T) {
 	expected := map[string]string{
 		"tailscale":      "TAILSCALE TRANSPORT",
 		"paths":          "LOCAL PATHS",
-		"agent":          "LOCAL CODING AGENT",
+		"agent":          "LOCAL AGENT",
 		"backend-config": "MODELS AND FEATURES",
 	}
 	for category, want := range expected {
@@ -64,7 +64,7 @@ func TestEmptyTerminalView(t *testing.T) {
 	t.Cleanup(app.cancel)
 	tester := ui.NewTester(app.terminalView, 800, 500)
 	tester.Frame()
-	if !tester.HasText("No local coding agent is running.") {
+	if !tester.HasText("No local agent is running.") {
 		t.Fatalf("empty terminal view missing state: %v", tester.Texts())
 	}
 }

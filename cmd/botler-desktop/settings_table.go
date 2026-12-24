@@ -29,7 +29,7 @@ var settingsCategories = []settingsCategory{
 		Detail: "Cross-machine access only. The Backend role decides what this page shows.", Icon: icons.globe},
 	{ID: "paths", Label: "Paths", Group: "Engine",
 		Detail: "These paths configure the local helper and local native tools.", Icon: icons.folder},
-	{ID: "agent", Label: "Coding Agent", Group: "Agent",
+	{ID: "agent", Label: "Agent", Group: "Engine",
 		Detail: "The agent runs in a native PTY tab on this computer.", Icon: icons.terminal},
 	{ID: "backend-config", Label: "Backend Config", Group: "Advanced",
 		Detail: "Models, features, system prompt, backups and WeChat pairing.", Icon: icons.sliders},
@@ -433,20 +433,22 @@ func settingsSections(a *desktopApp) []settingSection {
 		},
 		{
 			Category: "agent",
-			Title:    "Local coding agent",
+			Title:    "Local Agent",
 			Detail:   "The agent runs in a native PTY tab on this computer.",
 			Rows: []settingRow{
 				{
-					ID: "coding-agent", Title: "Command", Label: "Command",
-					Kind: settingText, Signal: a.sfCodingAgent, Placeholder: "codex",
-					Help: "Launched in your login shell.",
+					ID: "agents-list", Title: "Agents", Wide: true,
+					Kind:   settingCustom,
+					Custom: a.agentSettingsView,
 				},
 				{
-					ID: "coding-agent-note", Title: "",
-					Kind: settingInfo, Wide: true,
-					Info: func() string {
-						return "The command runs through your login shell with DATA_ROOT and BOTLER_CONFIG_DIR set. Closing the terminal tab ends the process."
-					},
+					ID: "agents-rescan", Title: "Detected on this computer",
+					Kind: settingAction,
+					Help: "Agents are found on your login shell PATH; only installed agents can be shown in Run Agent. They launch with DATA_ROOT and BOTLER_CONFIG_DIR set.",
+					Buttons: []settingButton{{
+						Label:  "Rescan",
+						Action: a.detectAgentsAsync,
+					}},
 				},
 			},
 		},

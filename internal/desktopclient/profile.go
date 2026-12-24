@@ -56,11 +56,13 @@ type Profile struct {
 	DataRoot           string `json:"data_root"`
 	ConfigDir          string `json:"config_dir"`
 	BotlerHomeDir      string `json:"botler_home_dir"`
-	CodingAgent        string `json:"coding_agent"`
-	OpenAtLogin        bool   `json:"open_at_login"`
-	SidebarCollapsed   bool   `json:"sidebar_collapsed"`
-	WindowWidth        int    `json:"window_width"`
-	WindowHeight       int    `json:"window_height"`
+	// HiddenAgents are the built-in local agents the user hid from the Run
+	// Agent chooser. Empty shows every installed agent.
+	HiddenAgents     []string `json:"hidden_agents,omitempty"`
+	OpenAtLogin      bool     `json:"open_at_login"`
+	SidebarCollapsed bool     `json:"sidebar_collapsed"`
+	WindowWidth      int      `json:"window_width"`
+	WindowHeight     int      `json:"window_height"`
 }
 
 // DesktopConfigDir is the client-only configuration directory.
