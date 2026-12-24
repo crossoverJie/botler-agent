@@ -82,12 +82,25 @@ var (
 
 	iconButtonStyle = s.Of(s.Width(iconBtnLg), s.Height(iconBtnLg), s.Padding(0), s.Radius(6), s.Background(s.Transparent), s.BorderWidth(0),
 		s.Hover(s.Background(tokens.SurfaceHover)), s.Pressed(s.Background(tokens.SurfacePressed)), motionColors)
-	toolbarButtonStyle   = s.Of(s.Height(30), s.Padding(0, 8), s.Gap(6), s.Radius(6), s.MinWidth(0), s.NoShrink(true), s.NoWrap(true), motionColors)
-	toolbarIconOnlyStyle = s.Of(s.Width(30), s.Padding(0))
+	// titleBarPillHeight is the shared outer height of the two pills in the
+	// title bar: the backend chip on the left and the page actions on the
+	// right. They share one radius, rim and glass surface, so the bar reads
+	// as two matching groups instead of a chip and a few loose buttons.
+	titleBarPillHeight = 30
+	toolbarButtonStyle = s.Of(s.Height(titleBarPillHeight-4), s.Padding(0, 8), s.Gap(6), s.Radius(999), s.MinWidth(0),
+		s.NoShrink(true), s.NoWrap(true), s.Background(s.Transparent),
+		s.Hover(s.Background(tokens.SurfaceHover)), s.Pressed(s.Background(tokens.SurfacePressed)), motionColors)
+	toolbarIconOnlyStyle = s.Of(s.Width(titleBarPillHeight-4), s.Padding(0))
+
+	// actionTrackStyle groups the title bar's page actions into one pill
+	// mirroring the backend chip: the track's 2 DIP padding leaves the
+	// buttons 26 DIP tall inside its 30 DIP rim.
+	actionTrackStyle = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(2), s.Height(titleBarPillHeight), s.Padding(2),
+		s.Radius(999), s.MinWidth(0), s.NoShrink(true))
 
 	// trackChipStyle is a quiet chip in the title bar's track: the backend
 	// status and model sit here without competing with the page title.
-	trackChipStyle = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6), s.Height(26), s.Padding(0, 10), s.Radius(999),
+	trackChipStyle = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6), s.Height(titleBarPillHeight), s.Padding(0, 12), s.Radius(999),
 		s.MinWidth(0))
 
 	// Setting rows follow Mojian's settings page: a card holding the rows
@@ -287,21 +300,22 @@ func primaryIconButton(ico *ui.SVG, label string, onClick func()) ui.Element {
 	return el
 }
 
-// toolbarIconButton is a borderless icon button for a ui.Toolbar; the
-// toolbar gives it its hover face and this keeps its size and radius.
+// toolbarIconButton is an icon button for the title bar's action pill; it
+// is flat at rest and takes a hover face inside the track.
 func toolbarIconButton(ico *ui.SVG, label string, onClick func()) ui.Element {
 	el := ui.ButtonBase().Label(label).Tooltip(label).OnClick(onClick).Style(toolbarButtonStyle, toolbarIconOnlyStyle)
-	el.Children(func() { iconGlyph(ico, iconGlyphLg) })
+	el.Children(func() { iconGlyph(ico, 15) })
 	return el
 }
 
-// toolbarTextButton is a borderless icon-and-label button for a
-// ui.Toolbar.
+// toolbarTextButton is an icon-and-label button for the title bar's action
+// pill. Its label matches the backend chip's text so the two pills share
+// one type scale.
 func toolbarTextButton(ico *ui.SVG, label string, onClick func()) ui.Element {
 	el := ui.ButtonBase().Label(label).Tooltip(label).OnClick(onClick).Style(toolbarButtonStyle)
 	el.Children(func() {
 		iconGlyph(ico, 15)
-		ui.Text(label).Style(s.NoWrap(true))
+		ui.Text(label).Style(rem(12), s.FontWeight(s.Medium), s.TextColor(tokens.Text), s.SingleLine(true), s.NoShrink(true))
 	})
 	return el
 }

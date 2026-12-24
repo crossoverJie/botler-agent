@@ -110,20 +110,23 @@ func (a *desktopApp) topBarView() {
 		brandMark(brandBitmap(20), 20, 6).Label("Botler logo").AccessHidden(true).Tooltip("Botler")
 		a.backendChipView()
 		ui.Spacer()
-		ui.Toolbar(func() {
-			ui.Show(func() bool {
-				return !a.terminalOpen.Get() && a.nav.Get() == "chat"
-			}, func() {
-				refresh := toolbarIconButton(icons.refresh, "Refresh timeline", a.refreshTimeline).
-					Disabled(func() bool { return !a.isOnline() })
-				refresh.Tooltip("Refresh timeline")
-			})
-			run := toolbarTextButton(icons.terminal, "Run Agent", a.runLocalAgent).Disabled(a.terminalOpen)
-			run.Tooltip("Run Agent (⌘⇧A)")
-			ui.Box().Style(s.Width(1), s.Height(16), s.Background(dividerLine), s.Margin(0, 4, 0, 4), s.NoShrink(true))
-			cmd := toolbarIconButton(icons.command, "Open command palette", func() { a.pal.Open.Set(true) })
-			cmd.Tooltip("Command palette (⌘K)")
-		}).Label("Page actions").Style(s.Padding(0), s.Gap(2))
+		actions := ui.Row().Style(actionTrackStyle, s.BorderWidth(1), s.BorderColor(tokens.TrackBorder), motionColors)
+		trackSurface(actions, tokens.Track)
+		actions.Children(func() {
+			ui.Toolbar(func() {
+				ui.Show(func() bool {
+					return !a.terminalOpen.Get() && a.nav.Get() == "chat"
+				}, func() {
+					refresh := toolbarIconButton(icons.refresh, "Refresh timeline", a.refreshTimeline).
+						Disabled(func() bool { return !a.isOnline() })
+					refresh.Tooltip("Refresh timeline")
+				})
+				run := toolbarTextButton(icons.terminal, "Run Agent", a.runLocalAgent).Disabled(a.terminalOpen)
+				run.Tooltip("Run Agent (⌘⇧A)")
+				cmd := toolbarIconButton(icons.command, "Open command palette", func() { a.pal.Open.Set(true) })
+				cmd.Tooltip("Command palette (⌘K)")
+			}).Label("Page actions").Style(s.Padding(0), s.Gap(2))
+		})
 	})
 }
 

@@ -12,11 +12,10 @@ var (
 
 	// The package-level names below alias windowTokens so that older call
 	// sites keep reading one source of truth.
-	sidebarBG   = tokens.Sidebar
-	textFaint   = tokens.TextFaint
-	accentSoft  = tokens.AccentSoft
-	dividerLine = tokens.Divider
-	cardShadow  = s.BoxShadow{Y: 1, Blur: 4, Color: s.LightDark(s.RGBA(0, 0, 0, 0.08), s.RGBA(0, 0, 0, 0.35))}
+	sidebarBG  = tokens.Sidebar
+	textFaint  = tokens.TextFaint
+	accentSoft = tokens.AccentSoft
+	cardShadow = s.BoxShadow{Y: 1, Blur: 4, Color: s.LightDark(s.RGBA(0, 0, 0, 0.08), s.RGBA(0, 0, 0, 0.35))}
 	// cardShadowSoft and cardShadowLifted are the two layers of a window
 	// card's shadow: a tight contact shadow and a lifted one, as Mojian's
 	// cards and panes draw them.

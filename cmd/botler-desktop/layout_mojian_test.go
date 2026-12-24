@@ -156,6 +156,38 @@ func TestConnectionStatusLivesOnlyInTopBarChip(t *testing.T) {
 	}
 }
 
+// TestTopBarActionsShareTheConnectionChipCenter pins that the page actions
+// sit in one pill matching the backend chip: buttons share one height and
+// center vertically with the chip on the opposite side of the title bar.
+func TestTopBarActionsShareTheConnectionChipCenter(t *testing.T) {
+	app := testSettingsApp(t)
+	app.conn.Set("App backend")
+	app.connDetail.Set("2.0.2 · ypsx/deepseek-v4-pro")
+	app.health.Set(desktopclient.Health{Version: "2.0.2", Provider: "ypsx", Model: "deepseek-v4-pro"})
+
+	tester := ui.NewTester(app.view, 1180, 780)
+	tester.Frame()
+	chip, ok := tester.Find("App backend · Connected")
+	if !ok {
+		t.Fatalf("top bar connection chip not found: %v", tester.Texts())
+	}
+	chipCenter := chip.Y + chip.H/2
+	buttons := map[string]ui.Rect{}
+	for _, label := range []string{"Refresh timeline", "Run Agent", "Open command palette"} {
+		btn, ok := tester.AccessByRole(ui.RoleButton, label)
+		if !ok {
+			t.Fatalf("%s button not found", label)
+		}
+		buttons[label] = btn.Bounds
+		if diff := btn.Bounds.Y + btn.Bounds.H/2 - chipCenter; diff < -0.75 || diff > 0.75 {
+			t.Errorf("%s center y=%.1f, want the connection chip center %.1f", label, btn.Bounds.Y+btn.Bounds.H/2, chipCenter)
+		}
+	}
+	if run, refresh := buttons["Run Agent"], buttons["Refresh timeline"]; run.H != refresh.H {
+		t.Errorf("action buttons differ in height: run=%+v refresh=%+v", run, refresh)
+	}
+}
+
 // TestBackendSettingsDoesNotRepeatConnectionSummary pins that the Backend
 // page no longer repeats the connection summary: state lives in the main
 // window's title bar chip, and the model, providers and features live on
