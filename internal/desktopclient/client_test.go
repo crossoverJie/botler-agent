@@ -44,7 +44,7 @@ func TestClientCoversDesktopAPISurface(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/search":
 			_, _ = fmt.Fprint(w, `{"enabled":true,"result":{"results":[{"id":"s1","time":1,"text":"hit"}],"next_cursor":"c","index_lag_ms":2,"index_degraded":false}}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/settings":
-			_, _ = fmt.Fprint(w, `{"version":"1","model":{"provider":"p","model":"m"},"features":{"archive_enabled":true}}`)
+			_, _ = fmt.Fprint(w, `{"version":"1","model":{"provider":"p","model":"m"},"providers":[{"id":"p","api":"openai-completions","base_url":"https://api.example.com/v1","has_api_key":true,"models":[{"id":"m","name":"Model M","reasoning":true,"context_window":1048576,"max_tokens":393216,"vision":true}]}],"features":{"archive_enabled":true}}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/config/system-prompt":
 			_, _ = fmt.Fprint(w, `{"content":"prompt","is_default":true}`)
 		case r.Method == http.MethodPut && r.URL.Path == "/v1/config/system-prompt":
@@ -116,7 +116,9 @@ func TestClientCoversDesktopAPISurface(t *testing.T) {
 	if search, err := client.Search(ctx, "hit", nil, nil, "", 10); err != nil || len(search.Results) != 1 {
 		t.Fatalf("search = %+v, err = %v", search, err)
 	}
-	if settings, err := client.Settings(ctx); err != nil || settings.Model.Model != "m" {
+	if settings, err := client.Settings(ctx); err != nil || settings.Model.Model != "m" ||
+		len(settings.Providers) != 1 || len(settings.Providers[0].Models) != 1 ||
+		settings.Providers[0].Models[0].ContextWindow != 1048576 || !settings.Providers[0].Models[0].Vision {
 		t.Fatalf("settings = %+v, err = %v", settings, err)
 	}
 	if prompt, err := client.SystemPrompt(ctx); err != nil || prompt.Content != "prompt" || !prompt.Default {

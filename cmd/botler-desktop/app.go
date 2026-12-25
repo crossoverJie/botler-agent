@@ -209,6 +209,9 @@ type desktopApp struct {
 	sfPairState           *ui.Signal[string]
 	sfWeChat              *ui.Signal[desktopclient.WeChatStatus]
 	sfBackend             *ui.Signal[desktopclient.Settings]
+	// providerOpen holds each provider's expanded state in the Backend
+	// Config accordion, keyed by provider ID.
+	providerOpen map[string]*ui.Signal[bool]
 
 	// agentPaths is the resolved command path of each installed built-in
 	// agent, keyed by agent ID, as the login shell's PATH resolves it.
@@ -341,6 +344,7 @@ func newDesktopApp(profile desktopclient.Profile) *desktopApp {
 		sfPairState:           signal("idle"),
 		sfWeChat:              valueSignal(desktopclient.WeChatStatus{}),
 		sfBackend:             valueSignal(desktopclient.Settings{}),
+		providerOpen:          map[string]*ui.Signal[bool]{},
 		agentPaths:            valueSignal(map[string]string{}),
 		agentOff:              signal(false),
 		agentPicker:           signal(false),

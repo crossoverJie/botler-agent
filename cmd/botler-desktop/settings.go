@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/base64"
+	"fmt"
 	"reflect"
 	"strings"
 
@@ -9,7 +10,12 @@ import (
 	"github.com/crossoverJie/botler-agent/internal/desktopclient"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 )
+
+// systemPromptMarkdownOptions renders the system prompt as finished Markdown,
+// keeping its source line breaks.
+var systemPromptMarkdownOptions = markdown.Options{PreserveLineBreaks: true}
 
 var (
 	settingsContentRowStyle = s.Of(contentRowStyle, s.Padding(layoutGap, 12, layoutGap, layoutGap), s.Gap(12))
@@ -23,6 +29,13 @@ var (
 	settingsWideField       = s.Of(s.Width(s.Fill))
 	settingsHeaderTitle     = s.Of(rem(20), s.FontWeight(s.Semibold), s.TextColor(tokens.Text))
 	settingsHeaderDetail    = s.Of(rem(12.5), s.TextColor(tokens.TextMuted), s.LineHeight(1.35))
+
+	systemPromptScrollStyle = s.Of(s.Width(s.Fill), s.Height(280), s.Padding(10, 12), s.Radius(8),
+		s.Background(tokens.Surface), s.BorderWidth(1), s.BorderColor(tokens.Border))
+	providerRowStyle = s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(10),
+		s.Padding(6, 8), s.Radius(6), s.Hover(s.Background(tokens.SurfaceHover)), motionColors)
+	providerModelStyle = s.Of(s.Width(s.Fill), s.Gap(4), s.Padding(8, 10), s.Radius(8),
+		s.Background(tokens.Surface), s.BorderWidth(1), s.BorderColor(tokens.Border))
 )
 
 func (a *desktopApp) loadSettingsAsync() {
@@ -309,11 +322,172 @@ func (a *desktopApp) systemPromptView() {
 				})
 			})
 			ui.Show(func() bool { return a.sfSystemPrompt.Get() != "" }, func() {
-				ui.TextArea(a.sfSystemPrompt).ReadOnly(true).Lines(5, 14).Style(settingsWideField, s.MinHeight(120)).Label("System prompt")
+				ui.ScrollView().Style(systemPromptScrollStyle).Children(func() {
+					markdown.View(func() string {
+						return systemPromptMarkdown(a.sfSystemPrompt.Get())
+					}, &systemPromptMarkdownOptions).Style(s.Width(s.Fill))
+				})
 			})
 		})
 		ui.Row().Style(settingsActionRow).Children(func() {
 			ui.Button("Reload").OnClick(a.loadSystemPromptAsync).Disabled(func() bool { return !a.isOnline() })
+		})
+	})
+}
+
+// systemPromptMarkdown prepares the prompt for display as Markdown: the
+// leading template comment is dropped and the template placeholders are put
+// in inline code, so Markdown's emphasis syntax does not eat their double
+// underscores. The stored prompt is never changed.
+func systemPromptMarkdown(content string) string {
+	trimmed := strings.TrimSpace(content)
+	if strings.HasPrefix(trimmed, "<!--") {
+		if end := strings.Index(trimmed, "-->"); end >= 0 {
+			content = strings.TrimLeft(trimmed[end+3:], "\r\n")
+		}
+	}
+	for _, placeholder := range []string{"__DATA_ROOT__", "__PROJECTS__", "__PROJECT_CONTEXT__", "__TODAY__"} {
+		content = strings.ReplaceAll(content, placeholder, "`"+placeholder+"`")
+	}
+	return content
+}
+
+// providerOpenSignal returns the accordion state of one provider, creating
+// it with the primary provider opened on first sight.
+func (a *desktopApp) providerOpenSignal(id string) *ui.Signal[bool] {
+	if a.providerOpen == nil {
+		a.providerOpen = map[string]*ui.Signal[bool]{}
+	}
+	if open, ok := a.providerOpen[id]; ok {
+		return open
+	}
+	open := signal(id == a.sfBackend.Peek().Model.Provider)
+	a.providerOpen[id] = open
+	return open
+}
+
+func providerKeyState(provider desktopclient.ProviderInfo) string {
+	if provider.HasAPIKey {
+		return "Key configured"
+	}
+	return "No key"
+}
+
+func providerSummary(provider desktopclient.ProviderInfo) string {
+	return fmt.Sprintf("%s · %s · %s · %d model(s)", provider.ID, provider.API, providerKeyState(provider), len(provider.Models))
+}
+
+func textOrDash(value string) string {
+	if strings.TrimSpace(value) == "" {
+		return "—"
+	}
+	return value
+}
+
+// formatTokenCount shows a token count as 1M or 384K; tooltips carry the
+// exact number.
+func formatTokenCount(n int) string {
+	if n <= 0 {
+		return "—"
+	}
+	unit := func(v float64, suffix string) string {
+		return strings.TrimSuffix(fmt.Sprintf("%.1f", v), ".0") + suffix
+	}
+	switch {
+	case n >= 1<<20:
+		return unit(float64(n)/(1<<20), "M")
+	case n >= 1<<10:
+		return unit(float64(n)/(1<<10), "K")
+	default:
+		return fmt.Sprintf("%d", n)
+	}
+}
+
+// providerView draws one provider of the Backend Config accordion: a
+// collapsible summary that shows its base URL and models when opened.
+func (a *desktopApp) providerView(provider desktopclient.ProviderInfo) {
+	open := a.providerOpenSignal(provider.ID)
+	parts := ui.CollapsibleBase(open)
+	parts.Trigger.Label(providerSummary(provider)).Style(providerRowStyle).Children(func() {
+		ui.Text(provider.ID).Style(rem(13), s.FontWeight(s.Medium), s.NoShrink(true))
+		ui.Text(fmt.Sprintf("%s · %s · %d model(s)", provider.API, providerKeyState(provider), len(provider.Models))).
+			Style(formHelpStyle, s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+		ui.Show(func() bool { return open.Get() }, func() {
+			iconGlyph(icons.chevronDown, 14)
+		}, func() {
+			iconGlyph(icons.chevronRight, 14)
+		})
+	})
+	parts.Panel(func(panel ui.Element) {
+		panel.Style(s.Width(s.Fill), s.Padding(2, 10, 10, 12), s.Gap(8)).Children(func() {
+			a.providerDetailsView(provider)
+		})
+	})
+}
+
+func (a *desktopApp) providerDetailsView(provider desktopclient.ProviderInfo) {
+	providerMetaRow("Base URL", textOrDash(provider.BaseURL))
+	providerMetaRow("API", textOrDash(provider.API))
+	providerMetaRow("API key", providerKeyState(provider))
+	if len(provider.Models) == 0 {
+		formHelp("No models configured.")
+		return
+	}
+	ui.Text("Models").Style(rem(11), s.FontWeight(s.Semibold), s.TextColor(tokens.TextMuted))
+	ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+		for _, model := range provider.Models {
+			a.providerModelView(provider.ID, model)
+		}
+	})
+}
+
+func providerMetaRow(label, value string) {
+	ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.Text(label).Style(formHelpStyle, s.Width(72), s.NoShrink(true))
+		text := ui.Text(value).Style(rem(12), s.TextColor(tokens.Text), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+		text.Tooltip(value)
+	})
+}
+
+func capabilityChip(label string) {
+	ui.Box().Style(chipStyle).Children(func() {
+		ui.Text(label).Style(rem(10.5), s.TextColor(tokens.TextMuted))
+	})
+}
+
+func (a *desktopApp) providerModelView(providerID string, model desktopclient.ProviderModel) {
+	settings := a.sfBackend.Peek()
+	primary := settings.Model.Provider == providerID && settings.Model.Model == model.ID
+	name := strings.TrimSpace(model.Name)
+	if name == "" {
+		name = strings.TrimSpace(model.ID)
+	}
+	if name == "" {
+		name = "Unnamed model"
+	}
+	ui.Column().Style(providerModelStyle).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8)).Children(func() {
+			ui.Text(name).Style(rem(12.5), s.FontWeight(s.Medium), s.TextColor(tokens.Text), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+			if primary {
+				ui.Box().Style(chipStyle, s.Background(tokens.AccentSoft), s.BorderColor(tokens.AccentSoft)).Children(func() {
+					ui.Text("Primary").Style(rem(10.5), s.FontWeight(s.Medium), s.TextColor(tokens.Accent))
+				})
+			}
+		})
+		if model.ID != "" && model.ID != name {
+			ui.Text(model.ID).Style(rem(11), s.TextColor(tokens.TextMuted), s.SingleLine(true))
+		}
+		ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6)).Children(func() {
+			if model.Reasoning {
+				capabilityChip("Reasoning")
+			}
+			if model.Vision {
+				capabilityChip("Vision")
+			}
+			ui.Spacer()
+			limits := ui.Text(fmt.Sprintf("ctx %s · max %s", formatTokenCount(model.ContextWindow), formatTokenCount(model.MaxTokens))).
+				Style(rem(11), s.TextColor(tokens.TextMuted), s.NoShrink(true))
+			limits.Tooltip(fmt.Sprintf("context window %d tokens · max output %d tokens", model.ContextWindow, model.MaxTokens))
 		})
 	})
 }

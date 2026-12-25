@@ -105,13 +105,23 @@ type ModelInfo struct {
 	Model    string `json:"model"`
 }
 
+// ProviderModel is one model a provider exposes, as the backend reports it.
+type ProviderModel struct {
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Reasoning     bool   `json:"reasoning"`
+	ContextWindow int    `json:"context_window"`
+	MaxTokens     int    `json:"max_tokens"`
+	Vision        bool   `json:"vision"`
+}
+
 // ProviderInfo is the secret-free provider summary returned by the backend.
 type ProviderInfo struct {
-	ID        string           `json:"id"`
-	API       string           `json:"api"`
-	BaseURL   string           `json:"base_url"`
-	HasAPIKey bool             `json:"has_api_key"`
-	Models    []map[string]any `json:"models"`
+	ID        string          `json:"id"`
+	API       string          `json:"api"`
+	BaseURL   string          `json:"base_url"`
+	HasAPIKey bool            `json:"has_api_key"`
+	Models    []ProviderModel `json:"models"`
 }
 
 // SystemPrompt is the system prompt the backend runs with: the externalized

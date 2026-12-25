@@ -478,21 +478,16 @@ func settingsSections(a *desktopApp) []settingSection {
 					Show: func() bool { return a.sfBackend.Get().Version != "" },
 					Custom: func() {
 						ui.Text("Providers").Style(settingRowTitleStyle)
-						ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+						ui.Show(func() bool { return len(a.sfBackend.Get().Providers) == 0 }, func() {
+							formHelp("No providers configured.")
+						})
+						ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 							ui.For(func() []desktopclient.ProviderInfo {
 								return a.sfBackend.Get().Providers
 							}, func(provider desktopclient.ProviderInfo) string {
 								return provider.ID
 							}, func(provider desktopclient.ProviderInfo) {
-								state := "No key"
-								if provider.HasAPIKey {
-									state = "Key configured"
-								}
-								ui.Row().Style(settingsListRow).Children(func() {
-									ui.Text(provider.ID).Style(rem(13), s.FontWeight(s.Medium), s.NoShrink(true))
-									ui.Text(fmt.Sprintf("%s · %s · %d model(s)", provider.API, state, len(provider.Models))).
-										Style(formHelpStyle, s.Grow(1), s.MinWidth(0))
-								})
+								a.providerView(provider)
 							})
 						})
 					},

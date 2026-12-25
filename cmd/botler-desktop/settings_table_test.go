@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/crossoverJie/botler-agent/internal/desktopclient"
@@ -168,10 +169,10 @@ func TestSettingsRoleSpecificTailscalePages(t *testing.T) {
 	}
 }
 
-func TestSystemPromptShowsDefaultReadOnly(t *testing.T) {
+func TestSystemPromptShowsDefaultAsMarkdown(t *testing.T) {
 	app := testSettingsApp(t)
 	app.sfBackend.Set(desktopclient.Settings{Version: "2.0.2"})
-	app.sfSystemPrompt.Set("built-in default prompt text")
+	app.sfSystemPrompt.Set("<!-- template note -->\n# Built-in prompt\n\n- Uses __PROJECT_CONTEXT__ at runtime\n")
 	app.sfSystemPromptDefault.Set(true)
 	app.settingsCategory.Set("backend-config")
 	tester := ui.NewTester(app.settingsView, 820, 660)
@@ -179,15 +180,91 @@ func TestSystemPromptShowsDefaultReadOnly(t *testing.T) {
 	if !tester.HasText("No system-prompt.md on the backend") {
 		t.Fatalf("default prompt note missing: %v", tester.Texts())
 	}
-	info, ok := tester.AccessByRole(ui.RoleTextField, "System prompt")
-	if !ok || info.Value != "built-in default prompt text" || !info.ReadOnly {
-		t.Fatalf("system prompt field = %+v ok=%v", info, ok)
+	if tester.HasText("template note") {
+		t.Fatalf("leading template comment should be hidden: %v", tester.Texts())
+	}
+	if !tester.HasText("Built-in prompt") || !tester.HasText("__PROJECT_CONTEXT__") {
+		t.Fatalf("markdown prompt content missing: %v", tester.Texts())
+	}
+	app.sfSystemPrompt.Set("# Reloaded prompt\n")
+	tester.Frame()
+	if !tester.HasText("Reloaded prompt") || tester.HasText("Built-in prompt") {
+		t.Fatalf("markdown prompt did not follow reload: %v", tester.Texts())
 	}
 	if _, ok := tester.AccessByRole(ui.RoleButton, "Save system prompt"); ok {
 		t.Fatal("system prompt is read-only in this version; Save button must not render")
 	}
 	if _, ok := tester.AccessByRole(ui.RoleButton, "Reload"); !ok {
 		t.Fatal("system prompt Reload button missing")
+	}
+}
+
+func TestSystemPromptMarkdownEscapesPlaceholders(t *testing.T) {
+	raw := "<!-- hint -->\nUse __DATA_ROOT__, __PROJECTS__, __PROJECT_CONTEXT__ and __TODAY__.\n"
+	got := systemPromptMarkdown(raw)
+	if strings.Contains(got, "<!-- hint -->") {
+		t.Fatalf("leading comment not stripped: %q", got)
+	}
+	for _, placeholder := range []string{"__DATA_ROOT__", "__PROJECTS__", "__PROJECT_CONTEXT__", "__TODAY__"} {
+		if !strings.Contains(got, "`"+placeholder+"`") {
+			t.Errorf("placeholder %s not wrapped in inline code: %q", placeholder, got)
+		}
+	}
+	if !strings.HasPrefix(got, "Use ") {
+		t.Fatalf("content before the comment not kept: %q", got)
+	}
+}
+
+func TestSettingsProvidersExpandToShowModelDetails(t *testing.T) {
+	app := testSettingsApp(t)
+	app.sfBackend.Set(desktopclient.Settings{
+		Version: "2.0.2",
+		Model:   desktopclient.ModelInfo{Provider: "ypsx", Model: "deepseek-v4-pro"},
+		Providers: []desktopclient.ProviderInfo{
+			{ID: "ypsx", API: "openai-completions", BaseURL: "https://api.example.com/v1", HasAPIKey: true,
+				Models: []desktopclient.ProviderModel{
+					{ID: "deepseek-v4-pro", Name: "DeepSeek V4 Pro", Reasoning: true, ContextWindow: 1048576, MaxTokens: 393216},
+				}},
+			{ID: "empty", API: "anthropic-messages", HasAPIKey: false},
+		},
+	})
+	app.settingsCategory.Set("backend-config")
+	tester := ui.NewTester(app.settingsView, 820, 660)
+	tester.Frame()
+	// The primary model's provider opens on first sight.
+	if !tester.HasText("https://api.example.com/v1") || !tester.HasText("DeepSeek V4 Pro") {
+		t.Fatalf("primary provider details missing: %v", tester.Texts())
+	}
+	if !tester.HasText("Reasoning") || !tester.HasText("ctx 1M · max 384K") || !tester.HasText("Primary") {
+		t.Fatalf("model details missing: %v", tester.Texts())
+	}
+	// The other provider starts collapsed and opens on demand.
+	if tester.HasText("No models configured.") {
+		t.Fatalf("collapsed provider showed its details: %v", tester.Texts())
+	}
+	summary := "empty · anthropic-messages · No key · 0 model(s)"
+	if err := tester.Click(summary); err != nil {
+		t.Fatalf("clicking provider summary %q: %v", summary, err)
+	}
+	tester.Frame()
+	if !tester.HasText("No models configured.") {
+		t.Fatalf("expanded empty provider missing model hint: %v", tester.Texts())
+	}
+}
+
+func TestFormatTokenCount(t *testing.T) {
+	cases := map[int]string{
+		0:       "—",
+		512:     "512",
+		32768:   "32K",
+		393216:  "384K",
+		1048576: "1M",
+		1500000: "1.4M",
+	}
+	for in, want := range cases {
+		if got := formatTokenCount(in); got != want {
+			t.Errorf("formatTokenCount(%d) = %q, want %q", in, got, want)
+		}
 	}
 }
 
