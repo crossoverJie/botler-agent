@@ -141,6 +141,17 @@ type timelineView struct {
 	day      string
 }
 
+// timelinePlace is where the reader left the timeline, kept on the app
+// so that a list mounted again opens at the same place: at the end of
+// the timeline, or with the message that was at the top of the view
+// still at the top. known is false until a list has reported a frame, so
+// a list the reader has not looked at yet stays where it opens.
+type timelinePlace struct {
+	known bool
+	atEnd bool
+	topID string
+}
+
 // chatChannel is where a message came from.
 type chatChannel struct {
 	label string
@@ -651,6 +662,7 @@ func (a *desktopApp) jumpToLatest() {
 		return
 	}
 	a.timelineReachedEnd = false
+	a.timelinePlace = timelinePlace{known: true, atEnd: true}
 	view := a.timelineView.Peek()
 	view.showJump = false
 	a.timelineView.Set(view)
@@ -663,9 +675,38 @@ func (a *desktopApp) jumpToLatest() {
 func (a *desktopApp) resetTimelineContext() {
 	a.timelineReachedEnd = false
 	a.timelineTopRow = 0
+	a.timelinePlace = timelinePlace{}
 	a.timelineView.Set(timelineView{})
 	// The dividers of the messages that are gone go with them.
 	clear(a.dayDividers)
+}
+
+// restoreTimelinePlace puts the list mounted again where the reader left
+// it. It reports whether it gave the list a place to land on: the list
+// lands there in the next frame, so the context waits for that frame
+// rather than telling the view where the list opens.
+func (a *desktopApp) restoreTimelinePlace(mount int, place timelinePlace) bool {
+	if mount != a.timelineMount || a.chatList == nil || !a.chatList.Valid() {
+		return false
+	}
+	if a.scrollLatestOnce || place.known && place.atEnd {
+		a.scrollLatestOnce = false
+		a.scrollToLatest()
+		return true
+	}
+	if !place.known {
+		return false
+	}
+	messages := a.messages.Peek()
+	for i, message := range messages {
+		if message.id == place.topID {
+			a.chatList.ScrollTo(i, s.Start)
+			return true
+		}
+	}
+	// The message the reader stopped at is gone: show the latest one.
+	a.scrollToLatest()
+	return true
 }
 
 // arrivedAtTop reports whether the reader has just come to the top of
@@ -698,6 +739,11 @@ func (a *desktopApp) updateTimelineContext(mount int) {
 	if atEnd {
 		a.timelineReachedEnd = true
 	}
+	place := timelinePlace{known: true, atEnd: atEnd}
+	if !atEnd && first < len(messages) {
+		place.topID = messages[first].id
+	}
+	a.timelinePlace = place
 	view := timelineView{
 		mount:    mount,
 		top:      first,

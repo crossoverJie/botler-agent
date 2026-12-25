@@ -148,10 +148,14 @@ type desktopApp struct {
 	// told from staying there. timelineReachedEnd says the reader has
 	// been at the end of the timeline, which the button back to the
 	// latest message waits for: a list opening at its top is about to be
-	// scrolled there.
+	// scrolled there. timelinePlace keeps the reader's place across the
+	// chat page being unmounted and mounted again.
 	timelineMount      int
 	timelineTopRow     int
 	timelineReachedEnd bool
+	// timelinePlace is where the reader left the timeline, so that a
+	// list mounted again after another page was shown opens there.
+	timelinePlace timelinePlace
 
 	searchQuery   *ui.Signal[string]
 	searchDates   *ui.Signal[ui.DateRange]

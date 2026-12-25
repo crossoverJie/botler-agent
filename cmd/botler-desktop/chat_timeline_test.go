@@ -333,6 +333,65 @@ func TestTimelineJumpToLatestWaitsForTheReaderToLeaveTheEnd(t *testing.T) {
 	}
 }
 
+func TestTimelineKeepsTheEndAcrossPages(t *testing.T) {
+	app := seededTimelineApp(t, 0, append(twoTurns(), extraTurns(8, 0)...))
+	app.scrollLatestOnce = true
+	tester := ui.NewTester(app.view, 1180, 780)
+	tester.Frame()
+	tester.Frame()
+	tester.Frame()
+
+	app.nav.Set("search")
+	tester.Frame()
+	tester.Frame()
+	app.nav.Set("chat")
+	tester.Frame()
+	tester.Frame()
+	tester.Frame()
+	if app.chatList == nil || !app.chatList.Valid() {
+		t.Fatal("chat list was not mounted again")
+	}
+	if _, last := app.chatList.Visible(); last < len(app.messages.Peek()) {
+		t.Errorf("the timeline returned to row %d of %d, want the end", last, len(app.messages.Peek()))
+	}
+	if tester.HasText("Jump to latest") {
+		t.Error("the button back to the latest message shows after returning to the chat")
+	}
+}
+
+func TestTimelineKeepsTheReadersPlaceAcrossPages(t *testing.T) {
+	app := seededTimelineApp(t, 0, append(twoTurns(), extraTurns(8, 0)...))
+	app.scrollLatestOnce = true
+	tester := ui.NewTester(app.view, 1180, 780)
+	tester.Frame()
+	tester.Frame()
+	tester.Frame()
+
+	app.chatList.ScrollTo(4, s.Start)
+	tester.Frame()
+	tester.Frame()
+	if first, _ := app.chatList.Visible(); first != 4 {
+		t.Fatalf("visible first row = %d, want 4", first)
+	}
+
+	app.nav.Set("search")
+	tester.Frame()
+	tester.Frame()
+	app.nav.Set("chat")
+	tester.Frame()
+	tester.Frame()
+	tester.Frame()
+	if app.chatList == nil || !app.chatList.Valid() {
+		t.Fatal("chat list was not mounted again")
+	}
+	if first, _ := app.chatList.Visible(); first != 4 {
+		t.Errorf("the timeline returned to row %d, want row 4", first)
+	}
+	if !tester.HasText("Jump to latest") {
+		t.Error("the button back to the latest message does not show away from the end")
+	}
+}
+
 func TestTimelineLoadsOlderMessagesOnceOnReachingTheTop(t *testing.T) {
 	hits := make(chan string, 8)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -653,6 +712,7 @@ func TestTimelineResetsItsContextWhenTheMessagesAreReplaced(t *testing.T) {
 	app := seededTimelineApp(t, 0, twoTurns())
 	app.timelineReachedEnd = true
 	app.timelineTopRow = 3
+	app.timelinePlace = timelinePlace{known: true, topID: "a-user"}
 	app.timelineView.Set(timelineView{mount: 1, top: 2, showJump: true, day: "Today · 2 messages"})
 	app.dayDividers["gone"] = ui.Element{}
 
@@ -660,6 +720,9 @@ func TestTimelineResetsItsContextWhenTheMessagesAreReplaced(t *testing.T) {
 
 	if app.timelineReachedEnd || app.timelineTopRow != 0 {
 		t.Errorf("the reader's place was kept: reachedEnd=%v topRow=%d", app.timelineReachedEnd, app.timelineTopRow)
+	}
+	if app.timelinePlace != (timelinePlace{}) {
+		t.Errorf("the reader's place was kept: %+v", app.timelinePlace)
 	}
 	if got := app.timelineView.Peek(); got != (timelineView{}) {
 		t.Errorf("the view state = %+v, want the zero one", got)

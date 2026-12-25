@@ -80,20 +80,21 @@ func (a *desktopApp) chatView() {
 					Style(s.Grow(1), s.MinHeight(0)).
 					Label("Conversation")
 				a.jumpLatestView(mount)
-				ui.AfterFrame(func() { a.updateTimelineContext(mount) })
-				log.Printf("[desktop] chat list mounted: messages=%d hasMore=%v scrollLatest=%v",
-					len(a.messages.Peek()), a.timelineHasMore.Peek(), a.scrollLatestOnce)
-				if a.scrollLatestOnce {
-					a.scrollLatestOnce = false
-					scrolled := false
-					ui.AfterFrame(func() {
-						if scrolled {
+				place := a.timelinePlace
+				restored := false
+				ui.AfterFrame(func() {
+					// The list opens at its top; the frame it lands in
+					// the reader's place is the one the context reads.
+					if !restored {
+						restored = true
+						if a.restoreTimelinePlace(mount, place) {
 							return
 						}
-						scrolled = true
-						a.scrollToLatest()
-					})
-				}
+					}
+					a.updateTimelineContext(mount)
+				})
+				log.Printf("[desktop] chat list mounted: messages=%d hasMore=%v place=%+v scrollLatest=%v",
+					len(a.messages.Peek()), a.timelineHasMore.Peek(), place, a.scrollLatestOnce)
 			})
 		})
 		a.composerView()
@@ -594,6 +595,7 @@ func (a *desktopApp) scrollToLatest() {
 	}
 	first, last := a.chatList.Visible()
 	log.Printf("[desktop] chat scrollToLatest: count=%d visible=%d..%d", count, first, last)
+	a.timelinePlace = timelinePlace{known: true, atEnd: true}
 	a.chatList.ScrollTo(count-1, s.End)
 }
 
@@ -606,6 +608,7 @@ func (a *desktopApp) followStream() {
 		return
 	}
 	if _, last := a.chatList.Visible(); last >= count-1 {
+		a.timelinePlace = timelinePlace{known: true, atEnd: true}
 		a.chatList.ScrollTo(count-1, s.End)
 	}
 }
