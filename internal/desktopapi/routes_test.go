@@ -15,6 +15,7 @@ import (
 	"github.com/crossoverJie/botler-agent/internal/conversation"
 	"github.com/crossoverJie/botler-agent/internal/dispatch"
 	"github.com/crossoverJie/botler-agent/internal/logs"
+	"github.com/crossoverJie/botler-agent/internal/prompt"
 )
 
 func routeTestConfig(t *testing.T) *config.Config {
@@ -103,10 +104,25 @@ func TestDesktopAPIRoutes(t *testing.T) {
 	}
 
 	expect(http.MethodGet, "/v1/settings", "", http.StatusOK)
+	defaultPromptRaw := expect(http.MethodGet, "/v1/config/system-prompt", "", http.StatusOK)
+	var defaultPrompt struct {
+		Content   string `json:"content"`
+		IsDefault bool   `json:"is_default"`
+	}
+	if err := json.Unmarshal(defaultPromptRaw, &defaultPrompt); err != nil || !defaultPrompt.IsDefault || defaultPrompt.Content != prompt.DefaultSystemPrompt {
+		t.Fatalf("default system prompt = %s, err = %v", defaultPromptRaw, err)
+	}
 	expect(http.MethodPut, "/v1/config/system-prompt", `{"content":"first prompt"}`, http.StatusOK)
 	expect(http.MethodPut, "/v1/config/system-prompt", `{"content":"second prompt"}`, http.StatusOK)
 	expect(http.MethodPut, "/v1/config/system-prompt", `{}`, http.StatusBadRequest)
-	expect(http.MethodGet, "/v1/config/system-prompt", "", http.StatusOK)
+	customPromptRaw := expect(http.MethodGet, "/v1/config/system-prompt", "", http.StatusOK)
+	var customPrompt struct {
+		Content   string `json:"content"`
+		IsDefault bool   `json:"is_default"`
+	}
+	if err := json.Unmarshal(customPromptRaw, &customPrompt); err != nil || customPrompt.IsDefault || customPrompt.Content != "second prompt" {
+		t.Fatalf("custom system prompt = %s, err = %v", customPromptRaw, err)
+	}
 	backupsRaw := expect(http.MethodGet, "/v1/config/backups", "", http.StatusOK)
 	var backups []map[string]any
 	if err := json.Unmarshal(backupsRaw, &backups); err != nil || len(backups) == 0 {

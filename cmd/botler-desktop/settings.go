@@ -47,11 +47,18 @@ func (a *desktopApp) loadSystemPromptAsync() {
 		return
 	}
 	go func() {
-		content, err := client.SystemPrompt(a.rootCtx)
+		promptInfo, err := client.SystemPrompt(a.rootCtx)
 		if err != nil {
+			a.win.Update(func() {
+				a.sfSystemPromptError.Set("Could not load system prompt: " + err.Error())
+			})
 			return
 		}
-		a.win.Update(func() { a.sfSystemPrompt.Set(content) })
+		a.win.Update(func() {
+			a.sfSystemPrompt.Set(promptInfo.Content)
+			a.sfSystemPromptDefault.Set(promptInfo.Default)
+			a.sfSystemPromptError.Set("")
+		})
 	}()
 }
 
@@ -281,23 +288,34 @@ func (a *desktopApp) settingsPageView(category string) {
 	})
 }
 
-func (a *desktopApp) saveSystemPrompt() {
-	client := a.client
-	if client == nil {
-		return
-	}
-	content := a.sfSystemPrompt.Peek()
-	go func() {
-		err := client.SaveSystemPrompt(a.rootCtx, content)
-		a.win.Update(func() {
-			if err != nil {
-				a.setSettingsStatus("System prompt save failed: " + err.Error())
-			} else {
-				a.setSettingsStatus("System prompt saved")
-				a.loadBackupsAsync()
-			}
+// systemPromptView shows the prompt the backend runs with, read-only. When
+// the backend has no system-prompt.md it shows the built-in default and says
+// so, so an absent file never looks like an unset prompt.
+func (a *desktopApp) systemPromptView() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+		ui.Show(func() bool {
+			return a.sfSystemPrompt.Get() == "" && a.sfSystemPromptError.Get() == ""
+		}, func() {
+			formHelp("Loading system prompt…")
+		}, func() {
+			ui.Show(func() bool { return a.sfSystemPromptError.Get() != "" }, func() {
+				ui.Text(a.sfSystemPromptError).Style(formHelpStyle)
+			}, func() {
+				formHelp(func() string {
+					if a.sfSystemPromptDefault.Get() {
+						return "No system-prompt.md on the backend — showing the built-in default prompt. Placeholders such as __PROJECT_CONTEXT__ are filled at runtime."
+					}
+					return "Loaded from system-prompt.md on the backend."
+				})
+			})
+			ui.Show(func() bool { return a.sfSystemPrompt.Get() != "" }, func() {
+				ui.TextArea(a.sfSystemPrompt).ReadOnly(true).Lines(5, 14).Style(settingsWideField, s.MinHeight(120)).Label("System prompt")
+			})
 		})
-	}()
+		ui.Row().Style(settingsActionRow).Children(func() {
+			ui.Button("Reload").OnClick(a.loadSystemPromptAsync).Disabled(func() bool { return !a.isOnline() })
+		})
+	})
 }
 
 func (a *desktopApp) restoreBackup(backup control.BackupEntry) {

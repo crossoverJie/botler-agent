@@ -9,6 +9,7 @@ import (
 	"github.com/crossoverJie/botler-agent/internal/config"
 	"github.com/crossoverJie/botler-agent/internal/control"
 	"github.com/crossoverJie/botler-agent/internal/monitor"
+	"github.com/crossoverJie/botler-agent/internal/prompt"
 	"github.com/crossoverJie/botler-agent/internal/scheduler"
 	"github.com/crossoverJie/botler-agent/internal/version"
 )
@@ -84,8 +85,13 @@ func (s *Server) settingsRoutes() {
 	})
 
 	s.mux.HandleFunc("GET /v1/config/system-prompt", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{
-			"content": control.ReadConfigFile("system-prompt.md"),
+		content, ok := control.ReadConfigFileState("system-prompt.md")
+		if !ok {
+			content = prompt.DefaultSystemPrompt
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"content":    content,
+			"is_default": !ok,
 		})
 	})
 	s.mux.HandleFunc("PUT /v1/config/system-prompt", func(w http.ResponseWriter, r *http.Request) {

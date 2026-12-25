@@ -41,13 +41,19 @@ func IsConfigFileName(name string) bool {
 	return false
 }
 
-// ReadConfigFile returns a config file's raw text ("" when missing or unreadable).
-func ReadConfigFile(name string) string {
+// ReadConfigFileState returns a config file's raw text and whether it could be read.
+func ReadConfigFileState(name string) (string, bool) {
 	raw, err := os.ReadFile(configFilePath(name))
 	if err != nil {
-		return ""
+		return "", false
 	}
-	return string(raw)
+	return string(raw), true
+}
+
+// ReadConfigFile returns a config file's raw text ("" when missing or unreadable).
+func ReadConfigFile(name string) string {
+	raw, _ := ReadConfigFileState(name)
+	return raw
 }
 
 // WriteConfigFile backs up the current version, then atomically replaces the file.

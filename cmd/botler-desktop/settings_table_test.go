@@ -168,6 +168,60 @@ func TestSettingsRoleSpecificTailscalePages(t *testing.T) {
 	}
 }
 
+func TestSystemPromptShowsDefaultReadOnly(t *testing.T) {
+	app := testSettingsApp(t)
+	app.sfBackend.Set(desktopclient.Settings{Version: "2.0.2"})
+	app.sfSystemPrompt.Set("built-in default prompt text")
+	app.sfSystemPromptDefault.Set(true)
+	app.settingsCategory.Set("backend-config")
+	tester := ui.NewTester(app.settingsView, 820, 660)
+	tester.Frame()
+	if !tester.HasText("No system-prompt.md on the backend") {
+		t.Fatalf("default prompt note missing: %v", tester.Texts())
+	}
+	info, ok := tester.AccessByRole(ui.RoleTextField, "System prompt")
+	if !ok || info.Value != "built-in default prompt text" || !info.ReadOnly {
+		t.Fatalf("system prompt field = %+v ok=%v", info, ok)
+	}
+	if _, ok := tester.AccessByRole(ui.RoleButton, "Save system prompt"); ok {
+		t.Fatal("system prompt is read-only in this version; Save button must not render")
+	}
+	if _, ok := tester.AccessByRole(ui.RoleButton, "Reload"); !ok {
+		t.Fatal("system prompt Reload button missing")
+	}
+}
+
+func TestSystemPromptShowsCustomAndLoadError(t *testing.T) {
+	app := testSettingsApp(t)
+	app.sfBackend.Set(desktopclient.Settings{Version: "2.0.2"})
+	app.sfSystemPrompt.Set("custom prompt text")
+	app.sfSystemPromptDefault.Set(false)
+	app.settingsCategory.Set("backend-config")
+	tester := ui.NewTester(app.settingsView, 820, 660)
+	tester.Frame()
+	if !tester.HasText("Loaded from system-prompt.md on the backend.") {
+		t.Fatalf("custom prompt note missing: %v", tester.Texts())
+	}
+	app.sfSystemPromptError.Set("Could not load system prompt: boom")
+	tester.Frame()
+	if !tester.HasText("Could not load system prompt: boom") {
+		t.Fatalf("system prompt load error missing: %v", tester.Texts())
+	}
+}
+
+func TestSystemPromptRequiresConnection(t *testing.T) {
+	app := testSettingsApp(t)
+	app.settingsCategory.Set("backend-config")
+	tester := ui.NewTester(app.settingsView, 820, 660)
+	tester.Frame()
+	if _, ok := tester.AccessByRole(ui.RoleTextField, "System prompt"); ok {
+		t.Fatal("system prompt field must not render before backend settings load")
+	}
+	if !tester.HasText("Connect to load backend settings.") {
+		t.Fatalf("disconnected system prompt page missing hint: %v", tester.Texts())
+	}
+}
+
 func TestSavingUnrelatedSettingsDoesNotTouchLoginItem(t *testing.T) {
 	app := testSettingsApp(t)
 	app.sfDisplayName.Set("Alice")

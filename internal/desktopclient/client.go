@@ -346,13 +346,12 @@ func (c *Client) Settings(ctx context.Context) (Settings, error) {
 	return out, err
 }
 
-// SystemPrompt loads the externalized system prompt.
-func (c *Client) SystemPrompt(ctx context.Context) (string, error) {
-	var out struct {
-		Content string `json:"content"`
-	}
+// SystemPrompt loads the system prompt the backend runs with and whether it
+// is the built-in default because no system-prompt.md is present.
+func (c *Client) SystemPrompt(ctx context.Context) (SystemPrompt, error) {
+	var out SystemPrompt
 	err := c.doJSON(ctx, http.MethodGet, "/v1/config/system-prompt", nil, nil, &out)
-	return out.Content, err
+	return out, err
 }
 
 // SaveSystemPrompt stores a new system prompt and lets the backend re-read it live.

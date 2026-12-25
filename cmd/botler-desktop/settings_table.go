@@ -512,16 +512,16 @@ func settingsSections(a *desktopApp) []settingSection {
 		{
 			Category: "backend-config",
 			Title:    "System prompt",
-			Detail:   "Stored as system-prompt.md on the backend and re-read on every task.",
+			Detail:   "Read-only in this version. The backend re-reads the prompt on every task.",
 			Rows: []settingRow{
 				{
 					ID: "system-prompt", Title: "System prompt", Wide: true,
 					Kind: settingCustom,
 					Custom: func() {
-						ui.TextArea(a.sfSystemPrompt).Lines(5, 14).Style(settingsWideField, s.MinHeight(120)).Label("System prompt")
-						ui.Row().Style(settingsActionRow).Children(func() {
-							ui.PrimaryButton("Save system prompt").OnClick(a.saveSystemPrompt).Disabled(func() bool { return !a.isOnline() })
-							ui.Button("Reload").OnClick(a.loadSystemPromptAsync).Disabled(func() bool { return !a.isOnline() })
+						ui.Show(func() bool { return a.sfBackend.Get().Version == "" }, func() {
+							ui.Text("Connect to load backend settings.").Style(formHelpStyle)
+						}, func() {
+							a.systemPromptView()
 						})
 					},
 				},

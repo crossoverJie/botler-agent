@@ -114,6 +114,13 @@ type ProviderInfo struct {
 	Models    []map[string]any `json:"models"`
 }
 
+// SystemPrompt is the system prompt the backend runs with: the externalized
+// system-prompt.md when present, otherwise the built-in default.
+type SystemPrompt struct {
+	Content string `json:"content"`
+	Default bool   `json:"is_default"`
+}
+
 // Settings is the desktop backend settings snapshot.
 type Settings struct {
 	Version   string          `json:"version"`

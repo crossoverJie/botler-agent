@@ -46,7 +46,7 @@ func TestClientCoversDesktopAPISurface(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/settings":
 			_, _ = fmt.Fprint(w, `{"version":"1","model":{"provider":"p","model":"m"},"features":{"archive_enabled":true}}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/config/system-prompt":
-			_, _ = fmt.Fprint(w, `{"content":"prompt"}`)
+			_, _ = fmt.Fprint(w, `{"content":"prompt","is_default":true}`)
 		case r.Method == http.MethodPut && r.URL.Path == "/v1/config/system-prompt":
 			_, _ = fmt.Fprint(w, `{"ok":true}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/config/backups":
@@ -119,8 +119,8 @@ func TestClientCoversDesktopAPISurface(t *testing.T) {
 	if settings, err := client.Settings(ctx); err != nil || settings.Model.Model != "m" {
 		t.Fatalf("settings = %+v, err = %v", settings, err)
 	}
-	if prompt, err := client.SystemPrompt(ctx); err != nil || prompt != "prompt" {
-		t.Fatalf("prompt=%q err=%v", prompt, err)
+	if prompt, err := client.SystemPrompt(ctx); err != nil || prompt.Content != "prompt" || !prompt.Default {
+		t.Fatalf("prompt=%+v err=%v", prompt, err)
 	}
 	if err := client.SaveSystemPrompt(ctx, "new"); err != nil {
 		t.Fatal(err)
