@@ -202,8 +202,7 @@ func (a *desktopApp) settingsView() {
 					ui.Text("Unsaved changes").Style(smallMutedStyle)
 				})
 				ui.Spacer()
-				ui.Button("Save").OnClick(func() { a.applyProfile(false) })
-				ui.PrimaryButton("Save & reconnect").OnClick(func() { a.applyProfile(true) })
+				ui.PrimaryButton("Save").OnClick(a.applyProfile)
 			})
 			ui.Row().Style(settingsContentRowStyle).Children(func() {
 				a.settingsRailView()

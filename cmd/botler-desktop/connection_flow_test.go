@@ -231,6 +231,98 @@ func TestConnectionMarksLiveTailscaleNodeReplacedWithoutOverlap(t *testing.T) {
 	}
 }
 
+func TestSavingConnectionSettingReconnects(t *testing.T) {
+	app := testClientApp(t)
+	called := make(chan struct{}, 1)
+	app.connectRemoteFn = func(context.Context, desktopclient.Profile, desktopclient.ConnectCallbacks) (remoteConnection, error) {
+		called <- struct{}{}
+		return nil, errors.New("tailnet down")
+	}
+	posted := make(chan func(), 128)
+	app.uiPost = func(fn func()) { posted <- fn }
+
+	app.sfEndpoint.Set("botler-other:8901")
+	app.applyProfile()
+
+	select {
+	case <-called:
+	case <-time.After(5 * time.Second):
+		t.Fatal("saving a new endpoint did not reconnect")
+	}
+	waitFor(t, posted, 5*time.Second, "auto reconnect after save", func() bool {
+		return app.connTest.Peek().State == connStateFailed
+	})
+	st := app.connTest.Peek()
+	if st.Trigger != connTriggerAuto || st.Target != "botler-other:8901" {
+		t.Fatalf("attempt = %+v, want auto reconnect to the new endpoint", st)
+	}
+}
+
+func TestSavingUnrelatedSettingKeepsLiveConnection(t *testing.T) {
+	app := testClientApp(t)
+	called := make(chan struct{}, 1)
+	app.connectRemoteFn = func(context.Context, desktopclient.Profile, desktopclient.ConnectCallbacks) (remoteConnection, error) {
+		called <- struct{}{}
+		return nil, errors.New("unexpected reconnect")
+	}
+	app.conn.Set("External backend")
+	app.client = desktopclient.NewClient("http://127.0.0.1:1", "", nil)
+	app.agentShown["claude-code"].Set(false)
+
+	app.applyProfile()
+
+	select {
+	case <-called:
+		t.Fatal("saving an unrelated setting reconnected")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if !app.isOnline() || app.connTest.Peek().State != connStateIdle {
+		t.Fatalf("connection changed after unrelated save: online=%v attempt=%+v", app.isOnline(), app.connTest.Peek())
+	}
+	saved, err := desktopclient.LoadProfile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(saved.HiddenAgents) != 1 || saved.HiddenAgents[0] != "claude-code" {
+		t.Fatalf("saved HiddenAgents = %v, want [claude-code]", saved.HiddenAgents)
+	}
+}
+
+func TestConnectionProfileChanged(t *testing.T) {
+	base := desktopclient.DefaultProfile()
+	if connectionProfileChanged(base, base) {
+		t.Fatal("identical profiles reported a connection change")
+	}
+	changes := map[string]func(*desktopclient.Profile){
+		"role":             func(p *desktopclient.Profile) { p.Role = desktopclient.RoleClient },
+		"endpoint":         func(p *desktopclient.Profile) { p.RemoteEndpoint = "other:8901" },
+		"helper binary":    func(p *desktopclient.Profile) { p.HelperBinary = "/opt/botler" },
+		"data root":        func(p *desktopclient.Profile) { p.DataRoot = "/data" },
+		"config dir":       func(p *desktopclient.Profile) { p.ConfigDir = "/cfg" },
+		"runtime file":     func(p *desktopclient.Profile) { p.RuntimeFile = "/cfg/runtime.json" },
+		"expose":           func(p *desktopclient.Profile) { p.ExposeViaTailscale = true },
+		"tailscale client": func(p *desktopclient.Profile) { p.TailscaleClient = "other" },
+		"tailscale node":   func(p *desktopclient.Profile) { p.TailscaleNode = "other" },
+		"tailscale owner":  func(p *desktopclient.Profile) { p.TailscaleOwner = "a@example.com" },
+		"home dir":         func(p *desktopclient.Profile) { p.BotlerHomeDir = "/home" },
+	}
+	for name, mutate := range changes {
+		next := base
+		mutate(&next)
+		if !connectionProfileChanged(base, next) {
+			t.Errorf("%s change not treated as connection-relevant", name)
+		}
+	}
+	unrelated := base
+	unrelated.OpenAtLogin = true
+	unrelated.DisplayName = "Alice"
+	unrelated.WindowWidth = 999
+	unrelated.HiddenAgents = []string{"pi"}
+	if connectionProfileChanged(base, unrelated) {
+		t.Fatal("unrelated profile changes reported as connection-relevant")
+	}
+}
+
 func TestDisconnectClosesRemoteNode(t *testing.T) {
 	app := testClientApp(t)
 	remote := &fakeRemoteConnection{}

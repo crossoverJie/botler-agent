@@ -119,7 +119,7 @@ Botler 现状（`desktop-ui-refinement.md` P0–P1 之后）已经有暖纸底�
    - 两列表单沿用 refinement P1 的几何（label 132 右对齐、控件列 max 380、说明 11px）；
      布尔用 `ui.Switch`，2–3 选项用 `ui.Segmented`；所有 `card` 包裹去掉。
    - 保存语义拆分：**即时生效项**（外观/字体/打开行为/桌面偏好）改动即写 profile；
-     **需重启后端项**（环境变量/端口/模型配置）保留 "Save & reconnect" 主按钮 +
+     **需重启后端项**（环境变量/端口/模型配置）保留 `Save` 主按钮（连接相关设置变化时保存即重连）+
      未保存脏标记（`●`）显示在分组标题旁；危险操作（清空日志/删除备份/重置配置）改为
      行内二次确认（Mojian `ResetAsk` 模式）。
    - 设置窗口 `TitleBarHeight: 44` 与主窗一致；`c.TitleBar().Left` 留出红绿灯。

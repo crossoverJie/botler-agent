@@ -238,9 +238,9 @@ func settingsSections(a *desktopApp) []settingSection {
 					Help: "Starts a detached helper using the configured paths.",
 					Show: isServerApp,
 					Buttons: []settingButton{
-						{Label: "Start backend", Primary: true, Disabled: a.backendActive, Action: func() { a.applyProfile(false); a.startBackend() }},
+						{Label: "Start backend", Primary: true, Disabled: a.backendActive, Action: func() { a.saveProfileOnly(); a.startBackend() }},
 						{Label: "Stop backend", Disabled: func() bool { return !a.isOnline() }, Action: a.stopBackend},
-						{Label: "Restart backend", Disabled: func() bool { return !a.isOnline() }, Action: func() { a.applyProfile(false); a.restartBackend() }},
+						{Label: "Restart backend", Disabled: func() bool { return !a.isOnline() }, Action: func() { a.saveProfileOnly(); a.restartBackend() }},
 					},
 				},
 				{
@@ -258,7 +258,7 @@ func settingsSections(a *desktopApp) []settingSection {
 								return "Check backend"
 							},
 							Busy:   a.connectionBusy,
-							Action: func() { a.applyProfile(false); a.testConnection() },
+							Action: func() { a.saveProfileOnly(); a.testConnection() },
 						},
 					},
 				},
@@ -278,7 +278,7 @@ func settingsSections(a *desktopApp) []settingSection {
 							},
 							Primary: true,
 							Busy:    a.connectionBusy,
-							Action:  func() { a.applyProfile(false); a.testConnection() },
+							Action:  func() { a.saveProfileOnly(); a.testConnection() },
 						},
 					},
 				},
@@ -419,7 +419,7 @@ func settingsSections(a *desktopApp) []settingSection {
 							},
 							Primary: true,
 							Busy:    a.connectionBusy,
-							Action:  func() { a.applyProfile(false); a.testConnection() },
+							Action:  func() { a.saveProfileOnly(); a.testConnection() },
 						},
 					},
 				},

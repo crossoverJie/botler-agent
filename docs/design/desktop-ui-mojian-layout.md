@@ -62,7 +62,7 @@
 | 2 | 主侧栏宽度 | **对齐 Mojian：238**（原 200）；对应更新宽度断言与最小窗口内容区检查 |
 | 3 | 设置入口位置 | **保持现状**：仍在主窗口侧栏底部；只统一其行高与左右 padding，使其与上方导航项左边缘对齐。不搬到顶栏 |
 | 4 | 设置左栏搜索框 | **不做**。Botler 设置项不多，设置 rail 不带搜索框（`Words` 字段保留，留给未来） |
-| 5 | Save 按钮 | **移到设置窗口顶栏右侧**（`Save` / `Save & reconnect` + `Unsaved changes` 指示），删掉现在设置内容区那条自定义 header |
+| 5 | Save 按钮 | **移到设置窗口顶栏右侧**（`Save` + `Unsaved changes` 指示），删掉现在设置内容区那条自定义 header |
 | 6 | 状态栏位置 | **通栏贴底**（与 Mojian `statusBar` 一致），不再塞在右侧内容列里 |
 
 ## 4. 具体改造点
@@ -98,7 +98,7 @@
 ### 4.3 设置窗口外壳（`settings.go`）
 
 - 顶栏与主窗共用同一个 `windowTopBar` 组件：拖拽区 + 品牌 + `"Settings"`；右侧放
-  `Unsaved changes`、`Save`、`Save & reconnect`。
+  `Unsaved changes`、`Save`。
 - 内容区：`Row(Padding(8, 12, 12, 8), Gap(12))`（顶部与左侧沿用主窗口的 8，保证两个窗口
   左上角首行在同一 X/Y）：
   - 左侧 `railCard`（宽 216）：不带搜索框；去掉卡片内 "Settings" 标题（标题已在顶栏）；

@@ -560,7 +560,38 @@ func (a *desktopApp) profileFromSignals() desktopclient.Profile {
 	return profile
 }
 
-func (a *desktopApp) applyProfile(reconnect bool) {
+// connectionProfileChanged reports whether a save touched a field that feeds
+// the connection: the backend role, how the client reaches the server, which
+// helper runs, or the paths the helper reads its configuration from.
+func connectionProfileChanged(previous, next desktopclient.Profile) bool {
+	return previous.Role != next.Role ||
+		previous.ExposeViaTailscale != next.ExposeViaTailscale ||
+		previous.RuntimeFile != next.RuntimeFile ||
+		previous.RemoteEndpoint != next.RemoteEndpoint ||
+		previous.TailscaleNode != next.TailscaleNode ||
+		previous.TailscaleClient != next.TailscaleClient ||
+		previous.TailscaleOwner != next.TailscaleOwner ||
+		previous.HelperBinary != next.HelperBinary ||
+		previous.DataRoot != next.DataRoot ||
+		previous.ConfigDir != next.ConfigDir ||
+		previous.BotlerHomeDir != next.BotlerHomeDir
+}
+
+// applyProfile saves the settings form. Changing a connection-relevant field
+// re-applies the new settings at once (starts the local backend or reconnects),
+// while unrelated saves leave the live connection alone.
+func (a *desktopApp) applyProfile() {
+	a.saveProfile(true)
+}
+
+// saveProfileOnly saves the settings form without reconnecting. Connection
+// actions (start, restart, test) use it because they drive the connection
+// themselves right after the save.
+func (a *desktopApp) saveProfileOnly() {
+	a.saveProfile(false)
+}
+
+func (a *desktopApp) saveProfile(applyConnectionChanges bool) {
 	previous := a.profile
 	profile := a.profileFromSignals()
 	if err := desktopclient.SaveProfile(profile); err != nil {
@@ -590,7 +621,7 @@ func (a *desktopApp) applyProfile(reconnect bool) {
 		}
 	}
 	a.setSettingsStatus(status)
-	if reconnect {
+	if applyConnectionChanges && connectionProfileChanged(previous, profile) {
 		a.connectionInfo.Set("")
 		if profile.Role == desktopclient.RoleServerApp {
 			a.startBackend()

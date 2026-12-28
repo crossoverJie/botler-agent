@@ -40,6 +40,18 @@ func TestSettingsRowsHaveUniqueIDs(t *testing.T) {
 	}
 }
 
+func TestSettingsTopBarHasSingleSaveAction(t *testing.T) {
+	app := testSettingsApp(t)
+	tester := ui.NewTester(app.settingsView, 820, 660)
+	tester.Frame()
+	if _, ok := tester.AccessByRole(ui.RoleButton, "Save"); !ok {
+		t.Fatalf("settings top bar missing Save: %v", tester.Texts())
+	}
+	if _, ok := tester.AccessByRole(ui.RoleButton, "Save & reconnect"); ok {
+		t.Fatal("settings top bar still offers Save & reconnect; Save applies connection changes itself")
+	}
+}
+
 func TestSettingsShowsUnsavedIndicator(t *testing.T) {
 	app := testSettingsApp(t)
 	tester := ui.NewTester(app.settingsView, 820, 660)
@@ -302,7 +314,7 @@ func TestSystemPromptRequiresConnection(t *testing.T) {
 func TestSavingUnrelatedSettingsDoesNotTouchLoginItem(t *testing.T) {
 	app := testSettingsApp(t)
 	app.sfDisplayName.Set("Alice")
-	app.applyProfile(false)
+	app.applyProfile()
 	if got := app.toast.Peek().text; got != "Saved" {
 		t.Fatalf("toast = %q, want Saved without a login-item warning", got)
 	}

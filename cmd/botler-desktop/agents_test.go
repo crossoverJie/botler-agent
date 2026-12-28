@@ -183,7 +183,7 @@ func TestAgentSettingsListsAgentsAndOnlyInstalledAreShown(t *testing.T) {
 	if !app.settingsDirty() {
 		t.Fatal("hiding an agent did not mark the settings form dirty")
 	}
-	app.applyProfile(false)
+	app.applyProfile()
 	saved, err := desktopclient.LoadProfile()
 	if err != nil {
 		t.Fatal(err)
