@@ -190,14 +190,30 @@ type desktopApp struct {
 	searchMode    *ui.Signal[string]
 	searchNotice  *ui.Signal[string]
 	searchLoading *ui.Signal[bool]
+	// searchPerformed distinguishes "not searched yet" from "searched, no matches".
+	searchPerformed *ui.Signal[bool]
 
-	activityLogs        *ui.Signal[[]logs.TaskLog]
-	activityDetail      *ui.Signal[string]
-	activityDetailTools *ui.Signal[[]activityTool]
-	activitySummary     *ui.Signal[logs.TaskSummary]
-	activityUsage       *ui.Signal[logs.DiskUsageReport]
-	activityHealth      *ui.Signal[map[string]any]
-	activityError       *ui.Signal[string]
+	activityLogs *ui.Signal[[]logs.TaskLog]
+	// activityLogsRev bumps whenever the log list is replaced, so the
+	// detail view remakes for the log shown under a stable selection.
+	activityLogsRev    *ui.Signal[int]
+	activitySelectedID *ui.Signal[string]
+	activityTab        *ui.Signal[int]
+	activitySplitWidth *ui.Signal[float32]
+	activityQuery      *ui.Signal[string]
+	// activityToolOpen holds each tool call's expanded state in the detail
+	// view, keyed by log ID and tool key.
+	activityToolOpen map[string]*ui.Signal[bool]
+	// activityLoading is true while an activity refresh is in flight;
+	// activityLoadSeq rejects results of a superseded refresh and
+	// activityCancel stops the request it started.
+	activityLoading *ui.Signal[bool]
+	activityLoadSeq int
+	activityCancel  context.CancelFunc
+	activitySummary *ui.Signal[logs.TaskSummary]
+	activityUsage   *ui.Signal[logs.DiskUsageReport]
+	activityHealth  *ui.Signal[map[string]any]
+	activityError   *ui.Signal[string]
 
 	projects      *ui.Signal[[]homeProject]
 	activeProject *ui.Signal[string]
@@ -338,9 +354,15 @@ func newDesktopApp(profile desktopclient.Profile) *desktopApp {
 		searchMode:            signal("Local cache"),
 		searchNotice:          signal(""),
 		searchLoading:         signal(false),
+		searchPerformed:       signal(false),
 		activityLogs:          valueSignal([]logs.TaskLog{}),
-		activityDetail:        signal(""),
-		activityDetailTools:   valueSignal([]activityTool{}),
+		activityLogsRev:       signal(0),
+		activitySelectedID:    signal(""),
+		activityTab:           signal(0),
+		activitySplitWidth:    signal(activityListDefaultWidth),
+		activityQuery:         signal(""),
+		activityToolOpen:      map[string]*ui.Signal[bool]{},
+		activityLoading:       signal(false),
 		activitySummary:       valueSignal(logs.TaskSummary{}),
 		activityUsage:         valueSignal(logs.DiskUsageReport{}),
 		activityHealth:        valueSignal(map[string]any{}),

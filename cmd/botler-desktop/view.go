@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/crossoverJie/botler-agent/internal/desktopclient"
@@ -241,8 +240,10 @@ func (a *desktopApp) statusBarView() {
 			})
 			ui.Show(func() bool { return a.activitySummary.Get().Token.Total > 0 }, func() {
 				ui.Text(func() string {
-					return fmt.Sprintf("%d tokens", a.activitySummary.Get().Token.Total)
-				}).Style(smallFaintStyle, s.SingleLine(true))
+					return formatCompact(a.activitySummary.Get().Token.Total) + " tokens"
+				}).Style(smallFaintStyle, s.SingleLine(true)).Tooltip(func() string {
+					return formatExactCount(int64(a.activitySummary.Get().Token.Total)) + " tokens"
+				})
 			})
 			ui.Show(func() bool { return a.activeProjectName() != "" }, func() {
 				ui.Text(a.activeProjectName).Style(smallFaintStyle, s.SingleLine(true))

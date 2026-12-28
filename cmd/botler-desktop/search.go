@@ -8,7 +8,12 @@ import (
 	"github.com/crossoverJie/botler-agent/internal/desktopclient"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 )
+
+// searchResultMarkdownOptions renders each hit as finished Markdown, keeping the
+// source line breaks of the archived message.
+var searchResultMarkdownOptions = markdown.Options{PreserveLineBreaks: true}
 
 var (
 	searchToolbarStyle = s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Padding(12, 18),
@@ -32,6 +37,9 @@ func (a *desktopApp) searchView() {
 			ui.Show(func() bool { return !a.searchDates.Get().IsZero() }, func() {
 				ui.Button("Clear").OnClick(func() { a.searchDates.Set(ui.DateRange{}) })
 			})
+			ui.Show(func() bool { return a.searchLoading.Get() && len(a.searchResults.Get()) > 0 }, func() {
+				ui.Spinner().Label("Searching history").Style(s.Width(16), s.Height(16), s.TextColor(tokens.TextMuted))
+			})
 			ui.PrimaryButton("Search").OnClick(a.runSearch).Disabled(func() bool {
 				return strings.TrimSpace(a.searchQuery.Get()) == "" || a.searchLoading.Get()
 			})
@@ -42,22 +50,19 @@ func (a *desktopApp) searchView() {
 		})
 		ui.Box().Style(pageBody).Children(func() {
 			ui.Show(func() bool { return len(a.searchResults.Get()) == 0 }, func() {
-				title := func() string {
-					if a.searchLoading.Get() {
-						return "Searching…"
+				ui.Show(a.searchLoading, func() {
+					searchLoadingState()
+				}, func() {
+					title := func() string {
+						t, _ := searchEmptyCopy(a.searchQuery.Get(), a.searchPerformed.Get(), a.searchNotice.Get())
+						return t
 					}
-					return "No matching messages"
-				}
-				description := func() string {
-					if a.searchLoading.Get() {
-						return ""
+					description := func() string {
+						_, d := searchEmptyCopy(a.searchQuery.Get(), a.searchPerformed.Get(), a.searchNotice.Get())
+						return d
 					}
-					if a.searchQuery.Get() != "" && !a.searchLoading.Get() && a.searchNotice.Get() == "" {
-						return "Try a different keyword or adjust the date range."
-					}
-					return ""
-				}
-				emptyStateView(icons.search, title, description, "", nil)
+					emptyStateView(icons.search, title, description, "", nil)
+				})
 			}, func() {
 				ui.ScrollView().Style(searchContentStyle).Children(func() {
 					ui.For(a.searchResults, func(item desktopclient.SearchItem) string { return item.ID }, func(item desktopclient.SearchItem) {
@@ -75,7 +80,7 @@ func (a *desktopApp) searchView() {
 									}
 								})
 							}
-							ui.Text(item.Text).Selectable()
+							markdown.View(item.Text, &searchResultMarkdownOptions).Style(s.Width(s.Fill))
 						})
 					})
 					ui.Show(func() bool { return a.searchCursor.Get() != "" }, func() {
@@ -95,6 +100,7 @@ func (a *desktopApp) runSearch() {
 		return
 	}
 	from, to := dateRangeBounds(a.searchDates.Peek())
+	a.searchPerformed.Set(true)
 	a.searchLoading.Set(true)
 	a.searchNotice.Set("")
 	client := a.client
@@ -181,6 +187,28 @@ func (a *desktopApp) showLocalSearch(cache *desktopclient.CacheStore, query stri
 	a.searchNotice.Set(notice)
 	a.searchResults.Set(results)
 	a.searchCursor.Set("")
+}
+
+// searchLoadingState is the empty state while a search is in flight: an animated spinner above
+// the label, centered in the page body.
+func searchLoadingState() {
+	ui.Column().Style(emptyStateStyle).Children(func() {
+		ui.Spinner().Label("Searching history").Style(s.Width(28), s.Height(28), s.TextColor(tokens.Accent))
+		ui.Text("Searching…").Style(rem(15), s.FontWeight(s.Semibold), s.TextColor(tokens.Text))
+	})
+}
+
+// searchEmptyCopy returns the title and description for the Search page's empty state. Before a
+// search has been submitted (or while the keyword box is blank) it prompts for a keyword instead
+// of claiming there are no matches.
+func searchEmptyCopy(query string, searched bool, notice string) (title, description string) {
+	if !searched || strings.TrimSpace(query) == "" {
+		return "Search history", "Enter a keyword to start searching."
+	}
+	if notice == "" {
+		return "No matching messages", "Try a different keyword or adjust the date range."
+	}
+	return "No matching messages", ""
 }
 
 // dateRangeBounds converts a picked calendar range into the backend's inclusive epoch-millisecond

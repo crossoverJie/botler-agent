@@ -89,7 +89,7 @@ func TestStatusBarShowsStateModelTokensAndProject(t *testing.T) {
 	const width, height = 1180, 780
 	tester := ui.NewTester(app.view, width, height)
 	tester.Frame()
-	for _, want := range []string{"Connected", "2.0.2", "1234 tokens", "Notes"} {
+	for _, want := range []string{"Connected", "2.0.2", "1.2K tokens", "Notes"} {
 		if !tester.HasText(want) {
 			t.Errorf("status bar missing %q: %v", want, tester.Texts())
 		}

@@ -623,6 +623,7 @@ func (a *desktopApp) disconnect(detail string) {
 		a.watchStop()
 		a.watchStop = nil
 	}
+	a.cancelActivityLoad()
 	a.client = nil
 	if a.remote != nil {
 		a.remote.Close()
