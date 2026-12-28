@@ -59,7 +59,7 @@ func (a *desktopApp) chatView() {
 		ui.Show(func() bool {
 			return !a.isOnline() && len(a.messages.Get()) > 0
 		}, func() {
-			banner("Backend is offline. Showing the most recent 200 cached text messages.", "Reconnect", a.connect)
+			banner("Backend is offline. Showing the most recent 200 cached text messages.", "Reconnect", a.retryConnection)
 		})
 		ui.Box().Style(pageBody).Children(func() {
 			ui.Show(func() bool { return len(a.messages.Get()) == 0 }, func() {
@@ -336,9 +336,14 @@ func (a *desktopApp) composerView() {
 			})
 			ui.Show(func() bool { return !a.isOnline() }, func() {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.NoShrink(true)).Children(func() {
-					ui.Icon(icons.alert).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.Warning))
-					ui.Text("Sending is disabled while the backend is unreachable.").Style(smallMutedStyle, s.Grow(1), s.MinWidth(0))
-					ui.Button("Retry").OnClick(a.retryConnection)
+					ui.Show(a.connectionBusy, func() {
+						ui.Spinner().Label("Reconnecting to backend").Style(s.TextColor(tokens.TextMuted))
+						ui.Text("Reconnecting to the backend…").Style(smallMutedStyle, s.Grow(1), s.MinWidth(0))
+					}, func() {
+						ui.Icon(icons.alert).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.Warning))
+						ui.Text("Sending is disabled while the backend is unreachable.").Style(smallMutedStyle, s.Grow(1), s.MinWidth(0))
+						ui.Button("Retry").OnClick(a.retryConnection)
+					})
 				})
 			})
 			area := ui.TextArea(a.draft).
@@ -860,6 +865,7 @@ func (a *desktopApp) finishTask(snapshot desktopclient.TaskSnapshot, assistant *
 	if snapshot.Status == "completed" && a.archiveEnabled.Peek() {
 		a.cacheLatestTimeline()
 	}
+	a.notifyTaskFinished(snapshot, assistant)
 }
 
 func (a *desktopApp) resumeActiveTask() {

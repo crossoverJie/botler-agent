@@ -39,6 +39,9 @@ func (a *desktopApp) view() {
 		if id != "" && a.terminalOpen.Peek() {
 			a.closeTerminalOnly()
 		}
+		if id == "chat" && !a.terminalOpen.Peek() && a.appFrontmost() {
+			a.markAllRead()
+		}
 	})
 	ui.Box().Style(appRootStyle, backdropStyle()).Children(func() {
 		backdropGlow()
@@ -279,8 +282,18 @@ func (a *desktopApp) connectionBanner() {
 	ui.Show(func() bool {
 		return !a.terminalOpen.Get() && a.conn.Get() == "Offline"
 	}, func() {
-		banner(func() string { return "Backend unavailable: " + a.connDetail.Get() }, "Retry connection", a.retryConnection)
+		ui.Show(a.connectionBusy, func() {
+			ui.Row().Style(bannerStyle).Children(func() {
+				ui.Spinner().Label("Connecting to backend").Style(s.TextColor(tokens.TextMuted))
+				ui.Text("Connecting to the backend…").Style(smallMutedStyle, s.Grow(1), s.MinWidth(0))
+			})
+		}, func() {
+			banner(func() string { return "Backend unavailable: " + a.connDetail.Get() }, "Retry connection", a.retryConnection)
+		})
 	})
+	ui.Show(func() bool {
+		return !a.terminalOpen.Get() && a.isOnline() && a.showConnectionResultBanner()
+	}, a.connectionResultBannerView)
 }
 
 func (a *desktopApp) retryConnection() {
@@ -288,7 +301,7 @@ func (a *desktopApp) retryConnection() {
 		a.startBackend()
 		return
 	}
-	a.connect()
+	a.connectWith(connTriggerRetry)
 }
 
 func (a *desktopApp) commandItems() []command.Item {

@@ -100,17 +100,33 @@ type desktopApp struct {
 	// uiPost runs background updates on the UI loop; tests replace it
 	// to receive them without a window.
 	uiPost      func(func())
-	remote      *desktopclient.RemoteConnector
+	remote      remoteConnection
+	remoteKey   string
 	client      *desktopclient.Client
 	connecting  bool
 	connectSeq  int
 	connectStop context.CancelFunc
+	connectDone chan struct{}
 	watchStop   context.CancelFunc
+	// connectRemoteFn replaces the embedded Tailscale connector in tests.
+	connectRemoteFn func(context.Context, desktopclient.Profile, desktopclient.ConnectCallbacks) (remoteConnection, error)
 	// reconnectActive guards the background reconnect loop of a remote client.
 	reconnectActive bool
 
-	conn           *ui.Signal[string]
-	connDetail     *ui.Signal[string]
+	conn       *ui.Signal[string]
+	connDetail *ui.Signal[string]
+	// connTest is the latest connection attempt, kept after it finishes so the
+	// settings page and main window can show the last result. connTestDismissed
+	// hides the main-window result banner until the next attempt.
+	connTest          *ui.Signal[connectionAttempt]
+	connTestDismissed *ui.Signal[bool]
+	// notifier delivers system notifications and the Dock badge; tests inject
+	// a fake. frontmostFn reports whether the app and main window are in front,
+	// also replaceable in tests.
+	notifier       desktopNotifier
+	frontmostFn    func() bool
+	unreadTasks    map[string]bool
+	unreadCount    *ui.Signal[int]
 	health         *ui.Signal[desktopclient.Health]
 	archiveEnabled *ui.Signal[bool]
 	historyEnabled *ui.Signal[bool]
@@ -287,6 +303,10 @@ func newDesktopApp(profile desktopclient.Profile) *desktopApp {
 		cache:                 desktopclient.NewCacheStore(desktopclient.CachePath()),
 		conn:                  signal("Offline"),
 		connDetail:            signal("Not connected"),
+		connTest:              valueSignal(connectionAttempt{State: connStateIdle}),
+		connTestDismissed:     signal(false),
+		unreadTasks:           map[string]bool{},
+		unreadCount:           signal(0),
 		health:                signal(desktopclient.Health{}),
 		archiveEnabled:        signal(false),
 		historyEnabled:        signal(false),

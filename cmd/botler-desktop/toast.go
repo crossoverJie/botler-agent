@@ -13,6 +13,27 @@ const (
 	toastDuration      = 2200 * time.Millisecond
 )
 
+// Toast kinds drive the semantic dot color of a toast.
+const (
+	toastKindInfo    = "info"
+	toastKindSuccess = "success"
+	toastKindError   = "error"
+	toastKindWarning = "warning"
+)
+
+func toastDotColor(kind string) s.Color {
+	switch kind {
+	case toastKindSuccess:
+		return tokens.Success
+	case toastKindError:
+		return tokens.Danger
+	case toastKindWarning:
+		return tokens.Warning
+	default:
+		return tokens.Accent
+	}
+}
+
 // toastState is the brief, non-blocking confirmation shown at the bottom of
 // a window. seq lets a timer from an older toast see that a newer one took
 // its place.
@@ -31,18 +52,24 @@ func (a *desktopApp) showToast(text, kind string) {
 
 // showToastSuccess is showToast for a completed action.
 func (a *desktopApp) showToastSuccess(text string) {
-	a.showToastIn(toastScopeMain, text, "success")
+	a.showToastIn(toastScopeMain, text, toastKindSuccess)
 }
 
-// setSettingsStatus records a settings window message and shows it as a
-// toast; the signal keeps the message available to the settings page for
-// tests and the current-backend summary.
+// setSettingsStatus records a settings window message and shows it as an
+// informational toast; the signal keeps the message available to the settings
+// page for tests and the current-backend summary.
 func (a *desktopApp) setSettingsStatus(text string) {
+	a.setSettingsStatusKind(text, toastKindInfo)
+}
+
+// setSettingsStatusKind is setSettingsStatus with an explicit semantic kind,
+// so connection results show green on success and red on failure.
+func (a *desktopApp) setSettingsStatusKind(text, kind string) {
 	if a.settingsStatus == nil {
 		return
 	}
 	a.settingsStatus.Set(text)
-	a.showToastIn(toastScopeSettings, text, "info")
+	a.showToastIn(toastScopeSettings, text, kind)
 }
 
 func (a *desktopApp) showToastIn(scope, text, kind string) {
@@ -98,10 +125,7 @@ func (a *desktopApp) toastView(scope string) {
 					motionBanner, bannerEnter, bannerExit)
 				surface(panel, tokens.Panel)
 				panel.Children(func() {
-					dot := tokens.Accent
-					if a.toast.Get().kind == "success" {
-						dot = tokens.Success
-					}
+					dot := toastDotColor(a.toast.Get().kind)
 					ui.Box().Style(s.Width(7), s.Height(7), s.Radius(3.5), s.Background(dot))
 					ui.Text(func() string { return a.toast.Get().text }).
 						Style(rem(12), s.TextColor(tokens.Text), s.MaxWidth(480), s.SingleLine(true), s.Ellipsis("…"))

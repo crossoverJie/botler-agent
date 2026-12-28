@@ -50,6 +50,7 @@ func main() {
 		if err := applyAppIcon(); err != nil {
 			log.Printf("[desktop] set app icon failed: %v", err)
 		}
+		app.wireNotifications()
 		app.win = mygo.NewWindow(mygo.WindowOptions{
 			Title:           "Botler",
 			Width:           profile.WindowWidth,
@@ -75,6 +76,8 @@ func main() {
 		syncShellRadius(app.win, app.mainShellRadius)
 		app.win.OnEnterFullScreen(func() { syncShellRadius(app.win, app.mainShellRadius) })
 		app.win.OnLeaveFullScreen(func() { syncShellRadius(app.win, app.mainShellRadius) })
+		app.win.OnFocus(func() { app.postMain(func() { app.maybeMarkAllRead() }) })
+		app.win.OnShow(func() { app.postMain(func() { app.maybeMarkAllRead() }) })
 		app.win.OnClosed(func() {
 			if app.win != nil && !app.win.IsDestroyed() {
 				if width, height := app.win.Size(); width > 0 && height > 0 {

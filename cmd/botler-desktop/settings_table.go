@@ -65,12 +65,16 @@ const (
 	settingCustom
 )
 
-// settingButton is one button of an action row.
+// settingButton is one button of an action row. LabelFn overrides Label with a
+// reactive label (for example "Testing…" while a connection test runs); Busy
+// disables the button while that work is in flight.
 type settingButton struct {
 	Label    string
+	LabelFn  func() string
 	Primary  bool
 	Action   func()
 	Disabled func() bool
+	Busy     func() bool
 }
 
 // settingRow is one row of a settings page. The table below declares every
@@ -245,7 +249,17 @@ func settingsSections(a *desktopApp) []settingSection {
 					Help: "Checks the local helper backend over loopback. Tailscale is not used.",
 					Show: isServerApp,
 					Buttons: []settingButton{
-						{Label: "Check backend", Action: func() { a.applyProfile(false); a.connect() }},
+						{
+							Label: "Check backend",
+							LabelFn: func() string {
+								if a.connectionBusy() {
+									return "Checking…"
+								}
+								return "Check backend"
+							},
+							Busy:   a.connectionBusy,
+							Action: func() { a.applyProfile(false); a.testConnection() },
+						},
 					},
 				},
 				{
@@ -254,7 +268,18 @@ func settingsSections(a *desktopApp) []settingSection {
 					Help: "Tests the local Docker/CLI backend over loopback. Tailscale is not used.",
 					Show: isServerLocal,
 					Buttons: []settingButton{
-						{Label: "Test local backend", Primary: true, Action: func() { a.applyProfile(false); a.connect() }},
+						{
+							Label: "Test local backend",
+							LabelFn: func() string {
+								if a.connectionBusy() {
+									return "Testing…"
+								}
+								return "Test local backend"
+							},
+							Primary: true,
+							Busy:    a.connectionBusy,
+							Action:  func() { a.applyProfile(false); a.testConnection() },
+						},
 					},
 				},
 				{
@@ -262,6 +287,14 @@ func settingsSections(a *desktopApp) []settingSection {
 					Kind: settingInfo,
 					Show: func() bool { return !isClient() && a.connectionInfo.Get() != "" },
 					Info: func() string { return a.connectionInfo.Get() },
+				},
+				{
+					ID: "backend-test-result", Title: "",
+					Kind: settingCustom, Wide: true,
+					Show: func() bool {
+						return !isClient() && a.connTest.Get().State != connStateIdle
+					},
+					Custom: a.connectionResultView,
 				},
 				{
 					ID: "client-remote-access", Title: "Remote access",
@@ -376,7 +409,18 @@ func settingsSections(a *desktopApp) []settingSection {
 					Help: "Tests the server endpoint via tsnet and MagicDNS. Sign in with the server Owner account.",
 					Show: isClient,
 					Buttons: []settingButton{
-						{Label: "Test connection", Primary: true, Action: func() { a.applyProfile(false); a.connect() }},
+						{
+							Label: "Test connection",
+							LabelFn: func() string {
+								if a.connectionBusy() {
+									return "Testing…"
+								}
+								return "Test connection"
+							},
+							Primary: true,
+							Busy:    a.connectionBusy,
+							Action:  func() { a.applyProfile(false); a.testConnection() },
+						},
 					},
 				},
 				{
@@ -384,6 +428,14 @@ func settingsSections(a *desktopApp) []settingSection {
 					Kind: settingInfo,
 					Show: func() bool { return isClient() && a.connectionInfo.Get() != "" },
 					Info: func() string { return a.connectionInfo.Get() },
+				},
+				{
+					ID: "tailscale-test-result", Title: "",
+					Kind: settingCustom, Wide: true,
+					Show: func() bool {
+						return isClient() && a.connTest.Get().State != connStateIdle
+					},
+					Custom: a.connectionResultView,
 				},
 				{
 					ID: "tailscale-login-link", Title: "Login link", Wide: true,
@@ -692,14 +744,26 @@ func (a *desktopApp) settingActionRow(row settingRow) {
 		ui.Row().Style(settingsActionRow).Children(func() {
 			for _, button := range row.Buttons {
 				button := button
+				label := func() string {
+					if button.LabelFn != nil {
+						return button.LabelFn()
+					}
+					return button.Label
+				}
 				var el ui.Element
 				if button.Primary {
-					el = ui.PrimaryButton(button.Label).OnClick(button.Action)
+					el = ui.PrimaryButton(label).OnClick(button.Action)
 				} else {
-					el = ui.Button(button.Label).OnClick(button.Action)
+					el = ui.Button(label).OnClick(button.Action)
 				}
-				if button.Disabled != nil {
-					el = el.Disabled(button.Disabled)
+				disabled := button.Disabled
+				if button.Busy != nil || disabled != nil {
+					el = el.Disabled(func() bool {
+						if button.Busy != nil && button.Busy() {
+							return true
+						}
+						return disabled != nil && disabled()
+					})
 				}
 			}
 		})

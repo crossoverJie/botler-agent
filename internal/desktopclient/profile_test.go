@@ -175,7 +175,7 @@ func TestUtilityPathsAndAPIError(t *testing.T) {
 		t.Fatal("nil connector must return nil client")
 	}
 	nilConnector.Close()
-	if _, err := ConnectRemote(t.Context(), Profile{RemoteEndpoint: "http://bad"}, nil); err == nil {
+	if _, err := ConnectRemote(t.Context(), Profile{RemoteEndpoint: "http://bad"}, ConnectCallbacks{}); err == nil {
 		t.Fatal("invalid remote endpoint must fail before tsnet startup")
 	}
 	var apiErr *APIError

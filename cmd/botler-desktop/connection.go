@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,7 +40,7 @@ func (a *desktopApp) startBackend() {
 	binary, err := a.helperBinary()
 	if err != nil {
 		message := "Start failed: " + err.Error()
-		a.setSettingsStatus(message)
+		a.setSettingsStatusKind(message, toastKindError)
 		a.disconnect(message)
 		return
 	}
@@ -59,11 +60,11 @@ func (a *desktopApp) startBackend() {
 		a.postMain(func() {
 			if err != nil {
 				message := "Start failed: " + err.Error()
-				a.setSettingsStatus(message)
+				a.setSettingsStatusKind(message, toastKindError)
 				a.disconnect(message)
 				return
 			}
-			a.setSettingsStatus("Backend running")
+			a.setSettingsStatusKind("Backend running", toastKindSuccess)
 			if status.Info != nil {
 				switch {
 				case status.Info.TSNetAuthURL != "":
@@ -96,7 +97,7 @@ func (a *desktopApp) restartBackend() {
 		a.postMain(func() {
 			if err != nil {
 				message := "Restart failed: " + err.Error()
-				a.setSettingsStatus(message)
+				a.setSettingsStatusKind(message, toastKindError)
 				a.disconnect(message)
 				return
 			}
@@ -112,7 +113,7 @@ func (a *desktopApp) stopBackend() {
 		_, err := desktophelper.StopAt(a.rootCtx, profile.RuntimeFile)
 		a.postMain(func() {
 			if err != nil {
-				a.setSettingsStatus("Stop failed: " + err.Error())
+				a.setSettingsStatusKind("Stop failed: "+err.Error(), toastKindError)
 				return
 			}
 			a.setSettingsStatus("Backend stopped")
@@ -140,13 +141,13 @@ func (a *desktopApp) watchHelperRuntime(profile desktopclient.Profile) {
 				a.tailscaleURL.Set(lastURL)
 				if lastErr != "" {
 					a.tailscaleInfo.Set("Tailscale: " + lastErr)
-					a.setSettingsStatus("Tailscale: " + lastErr)
+					a.setSettingsStatusKind("Tailscale: "+lastErr, toastKindError)
 				} else if lastURL != "" {
 					a.tailscaleInfo.Set("Tailscale login required")
-					a.setSettingsStatus("Tailscale login required")
+					a.setSettingsStatusKind("Tailscale login required", toastKindWarning)
 				} else {
 					a.tailscaleInfo.Set("Tailscale connected")
-					a.setSettingsStatus("Tailscale connected")
+					a.setSettingsStatusKind("Tailscale connected", toastKindSuccess)
 				}
 			})
 		}
@@ -154,7 +155,7 @@ func (a *desktopApp) watchHelperRuntime(profile desktopclient.Profile) {
 			a.postMain(func() {
 				a.tailscaleURL.Set("")
 				a.tailscaleInfo.Set("Tailscale connected · " + info.TSNetIP)
-				a.setSettingsStatus("Tailscale connected · " + info.TSNetIP)
+				a.setSettingsStatusKind("Tailscale connected · "+info.TSNetIP, toastKindSuccess)
 			})
 			return
 		}
@@ -195,6 +196,21 @@ func localTailscaleStatus(info desktopapi.RuntimeInfo) string {
 }
 
 func (a *desktopApp) connect() {
+	a.connectWith(connTriggerAuto)
+}
+
+// testConnection is the manual "Test connection" / "Test local backend" path.
+// A failed test keeps a working connection alive and only records the result.
+func (a *desktopApp) testConnection() {
+	if a.profile.Role == desktopclient.RoleServerApp {
+		a.startBackend()
+		return
+	}
+	a.connectWith(connTriggerTest)
+}
+
+func (a *desktopApp) connectWith(trigger string) {
+	manual := trigger == connTriggerTest || trigger == connTriggerRetry
 	if a.connectStop != nil {
 		a.connectStop()
 	}
@@ -206,43 +222,118 @@ func (a *desktopApp) connect() {
 	seq := a.connectSeq
 	ctx, cancel := context.WithCancel(a.rootCtx)
 	a.connectStop = cancel
+	prevDone := a.connectDone
+	done := make(chan struct{})
+	a.connectDone = done
 	a.connecting = true
-	a.conn.Set("Connecting")
-	a.connDetail.Set("Contacting backend")
-	a.setSettingsStatus("Connecting…")
+
 	profile := a.profile
 	target := connectionTargetLabel(profile)
-	if profile.Role == desktopclient.RoleClient {
-		a.connectionInfo.Set("Connecting to " + target + " via Tailscale…")
+	liveRemote := a.remote
+	liveKey := a.remoteKey
+	preserveLive := manual && a.client != nil && a.isOnline()
+
+	started := time.Now().UnixMilli()
+	reusesNode := profile.Role == desktopclient.RoleClient && liveRemote != nil && liveKey == remoteProfileKey(profile)
+	a.connTestDismissed.Set(false)
+	a.connTest.Set(connectionAttempt{
+		State:     connStateRunning,
+		Trigger:   trigger,
+		Stage:     initialConnectionStage(profile, reusesNode),
+		Target:    target,
+		StartedAt: started,
+	})
+	if !preserveLive {
+		a.conn.Set("Connecting")
+		a.connDetail.Set("Contacting backend")
+		if profile.Role == desktopclient.RoleClient {
+			a.connectionInfo.Set("Connecting to " + target + " via Tailscale…")
+		} else {
+			a.connectionInfo.Set("Connecting to local backend…")
+		}
+	}
+	if trigger == connTriggerTest {
+		a.setSettingsStatusKind("Testing connection…", toastKindInfo)
 	} else {
-		a.connectionInfo.Set("Connecting to local backend…")
+		a.setSettingsStatusKind("Connecting…", toastKindInfo)
 	}
 
 	go func() {
+		defer close(done)
 		defer cancel()
+		if prevDone != nil {
+			select {
+			case <-prevDone:
+			case <-ctx.Done():
+				return
+			}
+		}
+		if ctx.Err() != nil {
+			return
+		}
 		var (
 			client      *desktopclient.Client
-			remote      *desktopclient.RemoteConnector
+			remote      remoteConnection
 			err         error
 			targetLabel = target
 			runtimeInfo desktopapi.RuntimeInfo
+			reused      bool
+			liveDropped bool
 		)
-		if profile.Role == desktopclient.RoleClient {
-			remote, err = desktopclient.ConnectRemote(ctx, profile, func(loginURL string) {
-				a.postMain(func() {
-					if seq != a.connectSeq {
-						return
-					}
-					a.tailscaleURL.Set(loginURL)
-					a.connDetail.Set("Waiting for Tailscale login")
-					a.connectionInfo.Set("Waiting for Tailscale login for " + target)
-					a.setSettingsStatus("Open the Tailscale login link")
-				})
+		postStage := func(stage string) {
+			a.postMain(func() {
+				if seq != a.connectSeq {
+					return
+				}
+				a.updateAttemptStage(stage)
+				if !preserveLive || liveDropped {
+					a.connDetail.Set(stage)
+				}
 			})
-			if err == nil {
-				client = remote.Client()
+		}
+		if profile.Role == desktopclient.RoleClient {
+			key := remoteProfileKey(profile)
+			if liveRemote != nil && liveKey == key {
+				reused = true
+				remote = liveRemote
+				client, err = remote.ClientForEndpoint(profile.RemoteEndpoint)
+			} else {
+				if liveRemote != nil {
+					// Two tsnet nodes on the same state dir fight over the node
+					// identity and MagicDNS, so close the old one first.
+					liveRemote.Close()
+					liveDropped = true
+				}
+				callbacks := desktopclient.ConnectCallbacks{
+					OnStage: func(stage desktopclient.ConnectStage) {
+						postStage(connectStageText(stage))
+					},
+					OnLoginURL: func(loginURL string) {
+						a.postMain(func() {
+							if seq != a.connectSeq {
+								return
+							}
+							a.tailscaleURL.Set(loginURL)
+							a.connDetail.Set("Waiting for Tailscale login")
+							a.connectionInfo.Set("Waiting for Tailscale login for " + target)
+							a.updateAttemptStage("Waiting for Tailscale login…")
+							a.setSettingsStatusKind("Open the Tailscale login link", toastKindWarning)
+						})
+					},
+				}
+				remote, err = a.connectRemote(ctx, profile, callbacks)
+				if err == nil {
+					client = remote.Client()
+					if client == nil {
+						err = errors.New("connection did not return an API client")
+					}
+				}
 			}
 		} else {
+			if liveRemote != nil {
+				liveRemote.Close()
+				liveDropped = true
+			}
 			runtimeInfo, err = desktopapi.ReadRuntimeInfo(profile.RuntimeFile)
 			if err == nil {
 				if strings.TrimSpace(runtimeInfo.URL) != "" {
@@ -255,58 +346,211 @@ func (a *desktopApp) connect() {
 		}
 		var health desktopclient.Health
 		if err == nil {
-			health, err = client.Health(ctx)
+			postStage("Checking backend health…")
+			health, err = probeBackendHealth(ctx, client)
 		}
 		a.postMain(func() {
 			if seq != a.connectSeq {
-				if remote != nil {
+				if remote != nil && !reused && remote != liveRemote {
 					remote.Close()
 				}
 				return
 			}
 			a.connecting = false
-			if err != nil {
-				if remote != nil {
-					remote.Close()
-				}
-				a.setSettingsStatus("Connection failed: " + err.Error())
-				a.connectionInfo.Set("Connection failed (" + targetLabel + "): " + err.Error())
-				a.markOffline(err)
-				return
-			}
-			oldRemote := a.remote
-			a.remote = remote
-			if oldRemote != nil && oldRemote != remote {
-				oldRemote.Close()
-			}
-			a.client = client
-			label := "External backend"
-			if profile.Role == desktopclient.RoleServerApp {
-				label = "App backend"
-			}
-			a.conn.Set(label)
-			a.connDetail.Set(fmt.Sprintf("%s · %s/%s", health.Version, health.Provider, health.Model))
-			a.health.Set(health)
-			a.archiveEnabled.Set(health.ArchiveEnabled)
-			a.historyEnabled.Set(health.HistorySearchEnabled)
-			switch profile.Role {
-			case desktopclient.RoleClient:
-				a.tailscaleURL.Set("")
-				a.tailscaleInfo.Set("Tailscale connected")
-				a.connectionInfo.Set("Connected to " + targetLabel + " via Tailscale")
-			case desktopclient.RoleServerLocal:
-				a.tailscaleURL.Set(runtimeInfo.TSNetAuthURL)
-				a.tailscaleInfo.Set(localTailscaleStatus(runtimeInfo))
-				a.connectionInfo.Set("Connected to local backend at " + targetLabel)
-			default:
-				a.connectionInfo.Set("Connected to App backend at " + targetLabel)
-			}
-			a.setSettingsStatus("Connected")
-			a.chatError.Set("")
-			a.watchConnection(client, seq)
-			a.afterConnected()
+			a.finishConnectionAttempt(connectionOutcome{
+				profile:      profile,
+				trigger:      trigger,
+				targetLabel:  targetLabel,
+				health:       health,
+				err:          err,
+				remote:       remote,
+				client:       client,
+				liveRemote:   liveRemote,
+				reused:       reused,
+				liveDropped:  liveDropped,
+				preserveLive: preserveLive,
+				runtimeInfo:  runtimeInfo,
+			})
 		})
 	}()
+}
+
+// connectionOutcome is the result of one connection attempt, handed from the
+// background goroutine back to the UI loop.
+type connectionOutcome struct {
+	profile      desktopclient.Profile
+	trigger      string
+	targetLabel  string
+	health       desktopclient.Health
+	err          error
+	remote       remoteConnection
+	client       *desktopclient.Client
+	liveRemote   remoteConnection
+	reused       bool
+	liveDropped  bool
+	preserveLive bool
+	runtimeInfo  desktopapi.RuntimeInfo
+}
+
+func (a *desktopApp) finishConnectionAttempt(out connectionOutcome) {
+	finished := time.Now().UnixMilli()
+	attempt := a.connTest.Peek()
+	attempt.FinishedAt = finished
+	if attempt.StartedAt > 0 {
+		attempt.DurationMs = finished - attempt.StartedAt
+	}
+	if out.err != nil {
+		a.finishFailedAttempt(&attempt, out)
+		return
+	}
+	oldRemote := a.remote
+	a.remote = out.remote
+	if out.profile.Role == desktopclient.RoleClient {
+		a.remoteKey = remoteProfileKey(out.profile)
+	} else {
+		a.remoteKey = ""
+	}
+	if oldRemote != nil && oldRemote != out.remote {
+		oldRemote.Close()
+	}
+	a.client = out.client
+	label := "External backend"
+	if out.profile.Role == desktopclient.RoleServerApp {
+		label = "App backend"
+	}
+	a.conn.Set(label)
+	a.connDetail.Set(fmt.Sprintf("%s · %s/%s", out.health.Version, out.health.Provider, out.health.Model))
+	a.health.Set(out.health)
+	a.archiveEnabled.Set(out.health.ArchiveEnabled)
+	a.historyEnabled.Set(out.health.HistorySearchEnabled)
+	switch out.profile.Role {
+	case desktopclient.RoleClient:
+		a.tailscaleURL.Set("")
+		a.tailscaleInfo.Set("Tailscale connected")
+		a.connectionInfo.Set("Connected to " + out.targetLabel + " via Tailscale")
+	case desktopclient.RoleServerLocal:
+		a.tailscaleURL.Set(out.runtimeInfo.TSNetAuthURL)
+		a.tailscaleInfo.Set(localTailscaleStatus(out.runtimeInfo))
+		a.connectionInfo.Set("Connected to local backend at " + out.targetLabel)
+	default:
+		a.connectionInfo.Set("Connected to App backend at " + out.targetLabel)
+	}
+	attempt.State = connStateSuccess
+	attempt.Trigger = out.trigger
+	attempt.Stage = ""
+	attempt.Target = out.targetLabel
+	attempt.Detail = connectionHealthDetail(out.health)
+	attempt.Error = ""
+	a.connTest.Set(attempt)
+	a.setSettingsStatusKind("Connected", toastKindSuccess)
+	a.chatError.Set("")
+	a.watchConnection(out.client, a.connectSeq)
+	a.afterConnected()
+}
+
+func (a *desktopApp) finishFailedAttempt(attempt *connectionAttempt, out connectionOutcome) {
+	if out.remote != nil && !out.reused && out.remote != out.liveRemote {
+		out.remote.Close()
+	}
+	attempt.State = connStateFailed
+	attempt.Stage = ""
+	attempt.Target = out.targetLabel
+	attempt.Detail = ""
+	attempt.Error = out.err.Error()
+	a.connTest.Set(*attempt)
+	a.setSettingsStatusKind("Connection failed: "+out.err.Error(), toastKindError)
+	if out.preserveLive && !out.liveDropped && a.client != nil && a.isOnline() {
+		// Keep the working connection and resume its health watcher.
+		a.watchConnection(a.client, a.connectSeq)
+		return
+	}
+	a.connectionInfo.Set("Connection failed (" + out.targetLabel + "): " + out.err.Error())
+	a.markOffline(out.err)
+}
+
+func (a *desktopApp) connectRemote(
+	ctx context.Context,
+	profile desktopclient.Profile,
+	callbacks desktopclient.ConnectCallbacks,
+) (remoteConnection, error) {
+	if a.connectRemoteFn != nil {
+		return a.connectRemoteFn(ctx, profile, callbacks)
+	}
+	return desktopclient.ConnectRemote(ctx, profile, callbacks)
+}
+
+func (a *desktopApp) updateAttemptStage(stage string) {
+	cur := a.connTest.Peek()
+	if cur.State != connStateRunning {
+		return
+	}
+	cur.Stage = stage
+	a.connTest.Set(cur)
+}
+
+// probeBackendHealth asks the backend for its health, retrying briefly when
+// MagicDNS is still catching up: tsnet falls back to the system resolver and
+// reports "no such host" for a node it can resolve moments later.
+func probeBackendHealth(ctx context.Context, client *desktopclient.Client) (desktopclient.Health, error) {
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		health, err := client.Health(ctx)
+		if err == nil {
+			return health, nil
+		}
+		if !isMagicDNSLookupError(err) {
+			return health, err
+		}
+		if time.Now().After(deadline) {
+			return health, fmt.Errorf(
+				"Tailscale MagicDNS could not resolve the server node (check the endpoint, node name, and that the server is online): %w",
+				err,
+			)
+		}
+		select {
+		case <-time.After(200 * time.Millisecond):
+		case <-ctx.Done():
+			return desktopclient.Health{}, ctx.Err()
+		}
+	}
+}
+
+func isMagicDNSLookupError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return dnsErr.IsNotFound || strings.Contains(strings.ToLower(dnsErr.Err), "no such host")
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "no such host")
+}
+
+func remoteProfileKey(profile desktopclient.Profile) string {
+	return profile.TailscaleClient + "\x00" + desktopclient.ClientNodeStateDir()
+}
+
+func initialConnectionStage(profile desktopclient.Profile, reusesNode bool) string {
+	if profile.Role != desktopclient.RoleClient {
+		return "Reading local backend runtime…"
+	}
+	if reusesNode {
+		return "Checking backend health…"
+	}
+	return connectStageText(desktopclient.StageStartingNode)
+}
+
+func connectStageText(stage desktopclient.ConnectStage) string {
+	switch stage {
+	case desktopclient.StageStartingNode:
+		return "Starting Tailscale node…"
+	case desktopclient.StageWaitingForLogin:
+		return "Waiting for Tailscale login…"
+	case desktopclient.StageResolvingEndpoint:
+		return "Resolving server via MagicDNS…"
+	default:
+		return string(stage)
+	}
 }
 
 func (a *desktopApp) watchConnection(client *desktopclient.Client, seq int) {
@@ -347,7 +591,9 @@ func (a *desktopApp) watchConnection(client *desktopclient.Client, seq int) {
 				}
 				a.postMain(func() {
 					if seq == a.connectSeq && a.client == client {
-						a.connectionInfo.Set("Connection lost: " + err.Error())
+						detail := "Connection lost: " + err.Error()
+						a.connectionInfo.Set(detail)
+						a.recordConnectionLost(detail)
 						a.markOffline(err)
 					}
 				})
@@ -378,11 +624,31 @@ func (a *desktopApp) disconnect(detail string) {
 		a.watchStop = nil
 	}
 	a.client = nil
+	if a.remote != nil {
+		a.remote.Close()
+		a.remote = nil
+		a.remoteKey = ""
+	}
 	a.conn.Set("Offline")
 	a.connDetail.Set(detail)
 	if a.activeTaskID.Peek() == "" {
 		a.loadCachedTimeline()
 	}
+}
+
+// recordConnectionLost records a dropped connection as the latest attempt so
+// the settings page can still explain what happened after the watchdog fires.
+func (a *desktopApp) recordConnectionLost(message string) {
+	now := time.Now().UnixMilli()
+	a.connTest.Set(connectionAttempt{
+		State:      connStateFailed,
+		Trigger:    connTriggerAuto,
+		Target:     connectionTargetLabel(a.profile),
+		Error:      message,
+		StartedAt:  now,
+		FinishedAt: now,
+	})
+	a.connTestDismissed.Set(false)
 }
 
 func (a *desktopApp) markOffline(err error) {
@@ -443,6 +709,7 @@ func (a *desktopApp) refreshTimeline() {
 		page, err := client.Timeline(a.rootCtx, "", 100)
 		if err != nil {
 			a.postMain(func() {
+				a.recordConnectionLost("Connection lost: " + err.Error())
 				a.markOffline(err)
 			})
 			return
