@@ -117,9 +117,12 @@ func minimalLog(taskID, source string, startedAt int64, status logs.TaskStatus, 
 	}
 }
 
-// appendVisibleTurn appends the user-visible turn when the execute phase completed with a
-// recordable status.
-func appendVisibleTurn(sessionKey, message string, result *runner.Result, status logs.TaskStatus, id identity.Identity) {
+// appendVisibleTurn appends the user-visible turn for the session's history and timeline. Every
+// final status is recorded, including failures and cancellations, so a refresh still shows the
+// exchange; abnormal outcomes carry their status and the UI marks them. fallbackReply and the
+// timing/source fields cover outcomes where the runner returned no Result (runtime resolution
+// error, panic recovery, cancellation).
+func appendVisibleTurn(sessionKey, message string, result *runner.Result, status logs.TaskStatus, id identity.Identity, taskID, source string, startedAt, endedAt int64, fallbackReply string) {
 	if !config.C().ConversationContextOn {
 		return
 	}
@@ -130,30 +133,59 @@ func appendVisibleTurn(sessionKey, message string, result *runner.Result, status
 	if !conversation.ShouldRecordTurn(logs.PhaseExecute, string(status), sessionKey, recordable) {
 		return
 	}
-	if result == nil || result.Log == nil {
-		return
+	abnormal := conversation.AbnormalStatus(string(status))
+	turn := conversation.Turn{
+		TS:         startedAt,
+		User:       message,
+		TaskID:     taskID,
+		Source:     source,
+		Status:     string(status),
+		DurationMs: endedAt - startedAt,
 	}
-	assistant := result.Text
-	if assistant == "" && result.Log != nil {
-		assistant = result.Log.ReplyText
+	var epoch uint64
+	if result != nil {
+		assistant := result.Text
+		if assistant == "" && result.Log != nil {
+			assistant = result.Log.ReplyText
+		}
+		assistant = trimSpace(assistant)
+		if assistant == "" && len(result.Images) == 0 && !abnormal {
+			return
+		}
+		turn.Assistant = assistant
+		turn.UserImages = result.SavedInboundImages
+		turn.AssistantImages = result.Images
+		epoch = result.ConversationEpoch
+		if result.Log != nil {
+			if result.Log.StartedAt > 0 {
+				turn.TS = result.Log.StartedAt
+			}
+			if result.Log.DurationMs > 0 {
+				turn.DurationMs = result.Log.DurationMs
+			}
+			turn.Project = result.Log.Project
+			turn.Projects = result.Log.Projects
+			if result.Log.TaskID != "" {
+				turn.TaskID = result.Log.TaskID
+			}
+			if result.Log.Source != "" {
+				turn.Source = result.Log.Source
+			}
+		}
+	} else {
+		assistant := trimSpace(fallbackReply)
+		if assistant == "" && !abnormal {
+			return
+		}
+		turn.Assistant = assistant
+		if turn.Source == "" {
+			turn.Source = id.Channel
+		}
 	}
-	assistant = trimSpace(assistant)
-	if assistant == "" && len(result.Images) == 0 {
-		return
+	if turn.DurationMs < 0 {
+		turn.DurationMs = 0
 	}
-	err := conversation.AppendTurnAtEpoch(sessionKey, conversation.Turn{
-		TS:              result.Log.StartedAt,
-		Project:         result.Log.Project,
-		Projects:        result.Log.Projects,
-		User:            message,
-		UserImages:      result.SavedInboundImages,
-		Assistant:       assistant,
-		AssistantImages: result.Images,
-		TaskID:          result.Log.TaskID,
-		Source:          result.Log.Source,
-		Status:          string(status),
-		DurationMs:      result.Log.DurationMs,
-	}, config.C().ConversationContextTurns, result.ConversationEpoch)
+	err := conversation.AppendTurnAtEpoch(sessionKey, turn, config.C().ConversationContextTurns, epoch)
 	if err != nil {
 		if !errors.Is(err, conversation.ErrEpochChanged) {
 			fmt.Fprintf(os.Stderr, "[conversation] append failed: %v\n", err)
@@ -210,6 +242,8 @@ func Dispatch(ctx context.Context, message string, opts Options) (dispatchResult
 		monitor.MarkStarted()
 		monitor.MarkFinished()
 		monitor.RecordStatus(string(logs.StatusCancelled))
+		appendVisibleTurn(sessionKey, message, nil, logs.StatusCancelled, opts.Identity,
+			taskID, source, dispatchStartedAt, time.Now().UnixMilli(), "")
 		return Result{Text: "", Images: []string{}, Status: logs.StatusCancelled}
 	}
 
@@ -239,7 +273,8 @@ func Dispatch(ctx context.Context, message string, opts Options) (dispatchResult
 		)
 	}()
 	defer func() {
-		appendVisibleTurn(sessionKey, message, result, finalStatus, opts.Identity)
+		appendVisibleTurn(sessionKey, message, result, finalStatus, opts.Identity,
+			taskID, source, dispatchStartedAt, time.Now().UnixMilli(), dispatchResult.Text)
 		monitor.MarkFinished()
 		monitor.RecordStatus(string(finalStatus))
 		monitor.SetLastDispatchDuration(time.Now().UnixMilli() - dispatchStartedAt)
@@ -340,10 +375,14 @@ func Dispatch(ctx context.Context, message string, opts Options) (dispatchResult
 	}
 
 	if !res.Mutated {
-		// Read-only task, or unrouted / no-project (empty selected set).
-		if len(log.Projects) == 0 {
+		// Read-only task, or unrouted / no-project (empty selected set). A provider error or
+		// abort is an error even though the runner rendered it as a warning reply.
+		switch {
+		case providerFailure(res):
+			log.Status = logs.StatusError
+		case len(log.Projects) == 0:
 			log.Status = logs.StatusUnknownProject
-		} else {
+		default:
 			log.Status = logs.StatusSuccess
 		}
 		finalText := finalizeMemory(taskID, res.ExecutionOK, res.Text)
@@ -431,12 +470,25 @@ func Dispatch(ctx context.Context, message string, opts Options) (dispatchResult
 	finalText = finalizeMemory(taskID, res.ExecutionOK, finalText)
 	memoryFinalized = true
 	res.Text = finalText
-	log.Status = logs.StatusSuccess
+	finalStatus = logs.StatusSuccess
+	if providerFailure(res) {
+		finalStatus = logs.StatusError
+	}
+	log.Status = finalStatus
 	log.ReplyText = finalText
 	maybeStrictRedact(log, message, len(opts.InboundImages) > 0)
 	logs.AppendTaskLog(*log)
-	finalStatus = logs.StatusSuccess
-	return out(finalText, res.Images, logs.StatusSuccess)
+	return out(finalText, res.Images, finalStatus)
+}
+
+// providerFailure reports whether the model loop ended in a provider error or abort. The runner
+// renders these as an assistant warning reply, but the task is a failure: callers, logs, retries
+// (scheduler) and the timeline must see it as error.
+func providerFailure(res *runner.Result) bool {
+	if res == nil {
+		return false
+	}
+	return res.StopReason == agentrt.StopError || res.StopReason == agentrt.StopAborted
 }
 
 // runScriptFn runs a scheduled script; indirected so tests can inject a panic.

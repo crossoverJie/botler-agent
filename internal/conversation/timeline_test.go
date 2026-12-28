@@ -167,3 +167,23 @@ func TestTimelineCarriesTurnDurationOnAssistantReply(t *testing.T) {
 		t.Fatalf("assistant item = %+v, want duration 12400", page.Items[1])
 	}
 }
+
+func TestTimelineShowsFailedTurnWithEmptyAssistant(t *testing.T) {
+	archiveTestConfig(t, true)
+	if err := AppendTurn("desktop:dm:main", Turn{
+		TS: 1000, User: "记一下", Assistant: "", TaskID: "t1",
+		Source: "desktop", Status: "cancelled",
+	}, 5); err != nil {
+		t.Fatal(err)
+	}
+	page, err := TimelineBefore("", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != 2 {
+		t.Fatalf("items = %+v, want an abnormal turn to keep its assistant marker", page.Items)
+	}
+	if page.Items[1].Role != "assistant" || page.Items[1].Status != "cancelled" {
+		t.Fatalf("assistant marker = %+v, want status cancelled", page.Items[1])
+	}
+}

@@ -659,6 +659,12 @@ func (a *desktopApp) sendChat() {
 			a.activeTaskID.Set(taskID)
 			a.streaming.Set(true)
 			a.scrollToLatest()
+			if a.archiveEnabled.Peek() {
+				// A new message is also a chance to pick up turns written by
+				// other sources (e.g. scheduled tasks) since the last refresh.
+				// The active task's local echo stays in place across the swap.
+				a.refreshTimeline()
+			}
 			a.streamTask(client, taskID, assistant)
 		})
 	}()
@@ -863,7 +869,7 @@ func (a *desktopApp) finishTask(snapshot desktopclient.TaskSnapshot, assistant *
 	a.cancelRequested.Set(false)
 	a.followStream()
 	if snapshot.Status == "completed" && a.archiveEnabled.Peek() {
-		a.cacheLatestTimeline()
+		a.refreshTimeline()
 	}
 	a.notifyTaskFinished(snapshot, assistant)
 }

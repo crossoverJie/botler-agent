@@ -95,7 +95,7 @@ func timelineItemsFromTurn(turn Turn, state *archiveState) []TimelineItem {
 			Status:    turn.Status,
 		})
 	}
-	if turn.Assistant != "" || len(turn.AssistantImages) > 0 {
+	if turn.Assistant != "" || len(turn.AssistantImages) > 0 || AbnormalStatus(turn.Status) {
 		items = append(items, TimelineItem{
 			ID:         turn.ID + "#assistant",
 			CreatedAt:  turn.TS + 1,

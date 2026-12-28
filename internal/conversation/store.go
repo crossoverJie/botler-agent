@@ -276,16 +276,25 @@ func FormatRecentTurns(turns []Turn, opts FormatOptions) string {
 }
 
 // RecordableStatuses are the statuses that qualify for being appended to IM history.
-func recordable(status string) bool {
-	return status == "success" || status == "auto-fixed" || status == "unknown-project"
+// AbnormalStatus reports whether a final task status is an abnormal outcome the timeline must
+// mark: the task failed, its data validation failed, or it was cancelled. Such turns are still
+// archived so the timeline can show what went wrong instead of hiding the exchange.
+func AbnormalStatus(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "failed", "error", "validation-failed", "cancelled":
+		return true
+	}
+	return false
 }
 
-// ShouldRecordTurn reports whether a completed execution should be appended to IM history.
+// ShouldRecordTurn reports whether a completed execution should be appended to the session's
+// history and timeline. Every final status is recorded (success, auto-fixed, unrouted, error,
+// validation-failed, cancelled); the UI distinguishes abnormal outcomes from the turn's status.
 func ShouldRecordTurn(phase, status, sessionKey string, recordableTurn bool) bool {
 	if !recordableTurn || phase != "execute" || sessionKey == "" {
 		return false
 	}
-	return recordable(status)
+	return true
 }
 
 // RecentTurnLoadContext mirrors v1's shouldLoadRecentTurns inputs.

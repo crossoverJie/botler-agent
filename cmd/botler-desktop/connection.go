@@ -727,19 +727,6 @@ func (a *desktopApp) refreshTimeline() {
 	}()
 }
 
-func (a *desktopApp) cacheLatestTimeline() {
-	client := a.client
-	if client == nil {
-		return
-	}
-	go func() {
-		page, err := client.Timeline(a.rootCtx, "", 100)
-		if err == nil {
-			a.cache.Merge(page.Items)
-		}
-	}()
-}
-
 // loadOlderTimeline asks the backend for the page of messages before the
 // oldest one loaded. It says while the page is on its way, so that the
 // reader is not asked for it again. The answer is posted to the view
