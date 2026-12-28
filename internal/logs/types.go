@@ -176,3 +176,30 @@ func LegacyProject(projects []string) *string {
 	}
 	return nil
 }
+
+// ListEntry drops the heavy detail-only fields from a task log for the
+// activity list. The full record is still served by the per-log endpoint.
+// Fields the list row and detail header need stay intact.
+func ListEntry(l TaskLog) TaskLog {
+	return TaskLog{
+		ID:                l.ID,
+		TaskID:            l.TaskID,
+		Phase:             l.Phase,
+		Source:            l.Source,
+		Provider:          l.Provider,
+		Model:             l.Model,
+		Project:           l.Project,
+		Projects:          l.Projects,
+		Status:            l.Status,
+		StartedAt:         l.StartedAt,
+		EndedAt:           l.EndedAt,
+		DurationMs:        l.DurationMs,
+		UserMessage:       l.UserMessage,
+		Images:            l.Images,
+		InboundImageCount: l.InboundImageCount,
+		Mutated:           l.Mutated,
+		Usage:             l.Usage,
+		StopReason:        l.StopReason,
+		ExecutionOK:       l.ExecutionOK,
+	}
+}

@@ -1,6 +1,7 @@
 package desktopapi
 
 import (
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -62,7 +63,37 @@ func New(root context.Context, opts Options) *Server {
 
 // Handler returns the raw API handler. Callers must attach the listener-specific authentication:
 // bearer token for loopback, tailnet WhoIs ownership for remote access.
-func (s *Server) Handler() http.Handler { return s.mux }
+func (s *Server) Handler() http.Handler { return gzipHandler(s.mux) }
+
+// gzipHandler compresses JSON API responses when the client accepts gzip. Over a
+// remote Tailscale link this cuts large activity log pages by several times; the
+// event stream and images are passed through untouched.
+func gzipHandler(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead || r.URL.Path == "/v1/events" || r.URL.Path == "/v1/images" ||
+			!strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Header().Add("Vary", "Accept-Encoding")
+		gz, err := gzip.NewWriterLevel(w, gzip.BestSpeed)
+		if err != nil {
+			w.Header().Del("Content-Encoding")
+			next.ServeHTTP(w, r)
+			return
+		}
+		defer gz.Close()
+		next.ServeHTTP(&gzipResponseWriter{ResponseWriter: w, writer: gz}, r)
+	})
+}
+
+type gzipResponseWriter struct {
+	http.ResponseWriter
+	writer *gzip.Writer
+}
+
+func (g *gzipResponseWriter) Write(p []byte) (int, error) { return g.writer.Write(p) }
 
 // LocalHandler authenticates the loopback API with a per-process bearer token.
 func (s *Server) LocalHandler(token string) http.Handler {

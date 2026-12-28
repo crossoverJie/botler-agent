@@ -1,6 +1,8 @@
 package main
 
 import (
+	"time"
+
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -116,6 +118,11 @@ func newBotlerTheme(dark bool) *ui.Theme {
 	t.Success = tokenColor(tokens.Success, dark)
 	t.Selection = tokenColor(tokens.Selection, dark)
 	t.Focus = tokenColor(tokens.Focus, dark)
+	// Tooltips are used to read values off dense controls such as the
+	// activity heatmap cells, so they open quickly and stay warm while
+	// the pointer moves from one cell to the next.
+	t.TooltipDelay = 120 * time.Millisecond
+	t.TooltipWarm = 1500 * time.Millisecond
 	return t
 }
 

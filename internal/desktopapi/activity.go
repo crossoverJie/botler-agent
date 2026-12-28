@@ -12,7 +12,13 @@ import (
 
 func (s *Server) activityRoutes() {
 	s.mux.HandleFunc("GET /v1/activity/logs", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, logs.QueryLogs(parseLogQuery(r)))
+		page := logs.QueryLogs(parseLogQuery(r))
+		if r.URL.Query().Get("summary") == "1" {
+			for i := range page.Logs {
+				page.Logs[i] = logs.ListEntry(page.Logs[i])
+			}
+		}
+		writeJSON(w, http.StatusOK, page)
 	})
 	s.mux.HandleFunc("GET /v1/activity/logs/{id}", func(w http.ResponseWriter, r *http.Request) {
 		entry, ok := logs.GetLog(r.PathValue("id"))

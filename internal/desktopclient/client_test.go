@@ -66,6 +66,9 @@ func TestClientCoversDesktopAPISurface(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/schedules/s1/runs":
 			_, _ = fmt.Fprint(w, `{"logs":[],"total":0}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/activity/logs":
+			if got := r.URL.Query().Get("summary"); got != "1" {
+				t.Errorf("activity logs summary query = %q, want 1", got)
+			}
 			_, _ = fmt.Fprint(w, `{"logs":[],"total":0}`)
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/activity/logs/"):
 			_, _ = fmt.Fprint(w, `{"id":"L1","taskId":"t1","status":"success"}`)
@@ -73,6 +76,12 @@ func TestClientCoversDesktopAPISurface(t *testing.T) {
 			_, _ = fmt.Fprint(w, `{"totalTasks":1}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/activity/usage":
 			_, _ = fmt.Fprint(w, `{"totalBytes":2}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/activity/token-stats":
+			q := r.URL.Query()
+			if q.Get("granularity") != "day" || q.Get("from") != "100" || q.Get("to") != "200" {
+				t.Errorf("token-stats query = %v, want day from=100 to=200", q)
+			}
+			_, _ = fmt.Fprint(w, `{"granularity":"day","tz":"UTC","from":100,"to":200,"groups":[{"key":"(all)","buckets":[{"start":100,"end":200,"tasks":2,"input":900,"output":334,"total":1234}]}]}`)
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/activity/cleanup":
 			_, _ = fmt.Fprint(w, `{"deleted":[],"freedBytes":0}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/activity/health":
@@ -151,7 +160,7 @@ func TestClientCoversDesktopAPISurface(t *testing.T) {
 	if runs, err := client.ScheduleRuns(ctx, "s1", 5, 0); err != nil || runs.Total != 0 {
 		t.Fatalf("runs=%+v err=%v", runs, err)
 	}
-	if _, err := client.Logs(ctx, logs.LogQuery{Limit: 5}); err != nil {
+	if _, err := client.Logs(ctx, logs.LogQuery{Limit: 5, Summary: true}); err != nil {
 		t.Fatal(err)
 	}
 	if entry, err := client.Log(ctx, "L1"); err != nil || entry.ID != "L1" {
@@ -162,6 +171,11 @@ func TestClientCoversDesktopAPISurface(t *testing.T) {
 	}
 	if _, err := client.DiskUsage(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if series, err := client.TokenStats(ctx, 100, 200, "day"); err != nil || len(series.Groups) != 1 ||
+		len(series.Groups[0].Buckets) != 1 || series.Groups[0].Buckets[0].Tasks != 2 ||
+		series.Groups[0].Buckets[0].Total != 1234 {
+		t.Fatalf("token stats = %+v, err = %v", series, err)
 	}
 	if _, err := client.CleanupLogs(ctx, logs.CleanupOptions{DryRun: true}); err != nil {
 		t.Fatal(err)

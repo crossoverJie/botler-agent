@@ -27,6 +27,9 @@ const (
 	// submission; extra time is added per uploaded byte below.
 	submitBaseTimeout   = 60 * time.Second
 	submitMinThroughput = 64 << 10 // bytes per second used to size the upload budget
+	// activityLogsTimeout gives the activity page's log list more room over a
+	// relayed Tailscale link; the server scans the log files to answer it.
+	activityLogsTimeout = 2 * time.Minute
 )
 
 // APIError is a non-2xx desktop API response.
@@ -462,8 +465,11 @@ func (c *Client) Logs(ctx context.Context, query logs.LogQuery) (logs.LogPage, e
 	if query.Offset > 0 {
 		q.Set("offset", strconv.Itoa(query.Offset))
 	}
+	if query.Summary {
+		q.Set("summary", "1")
+	}
 	var out logs.LogPage
-	err := c.doJSON(ctx, http.MethodGet, "/v1/activity/logs", q, nil, &out)
+	err := c.doJSONTimeout(ctx, activityLogsTimeout, http.MethodGet, "/v1/activity/logs", q, nil, &out)
 	return out, err
 }
 
@@ -478,6 +484,24 @@ func (c *Client) Log(ctx context.Context, id string) (logs.TaskLog, error) {
 func (c *Client) Summary(ctx context.Context) (logs.TaskSummary, error) {
 	var out logs.TaskSummary
 	err := c.doJSON(ctx, http.MethodGet, "/v1/activity/summary", nil, nil, &out)
+	return out, err
+}
+
+// TokenStats loads token and task counts aggregated into time buckets, used
+// by the activity heatmaps. granularity is hour | day | week (empty = day).
+func (c *Client) TokenStats(ctx context.Context, from, to int64, granularity string) (logs.TokenSeries, error) {
+	q := url.Values{}
+	if from > 0 {
+		q.Set("from", strconv.FormatInt(from, 10))
+	}
+	if to > 0 {
+		q.Set("to", strconv.FormatInt(to, 10))
+	}
+	if granularity != "" {
+		q.Set("granularity", granularity)
+	}
+	var out logs.TokenSeries
+	err := c.doJSON(ctx, http.MethodGet, "/v1/activity/token-stats", q, nil, &out)
 	return out, err
 }
 

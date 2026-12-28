@@ -212,6 +212,90 @@ func (a *desktopApp) cancelActivityLoad() {
 	}
 }
 
+func (a *desktopApp) bumpActivityDetailRev() {
+	if a.activityDetailRev != nil {
+		a.activityDetailRev.Update(func(v int) int { return v + 1 })
+	}
+}
+
+// cancelActivityDetailLoad stops an in-flight full-log request and drops its
+// result.
+func (a *desktopApp) cancelActivityDetailLoad() {
+	if a.activityDetailCancel != nil {
+		a.activityDetailCancel()
+		a.activityDetailCancel = nil
+	}
+	a.activityDetailSeq++
+	if a.activityDetailLoading != nil {
+		a.activityDetailLoading.Set(false)
+	}
+}
+
+// clearActivityDetail drops the selected full log (disconnect or empty list).
+func (a *desktopApp) clearActivityDetail() {
+	a.cancelActivityDetailLoad()
+	a.activityDetail.Set(logs.TaskLog{})
+	a.activityDetailError.Set("")
+	a.bumpActivityDetailRev()
+}
+
+// loadActivityDetailAsync fetches the full log of the selected task. The
+// activity list only carries lightweight entries, so the heavy fields
+// (reply, tools, conversation, prompts) are loaded when a row is chosen.
+func (a *desktopApp) loadActivityDetailAsync(id string) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		a.cancelActivityDetailLoad()
+		a.activityDetail.Set(logs.TaskLog{})
+		a.activityDetailError.Set("")
+		a.bumpActivityDetailRev()
+		return
+	}
+	if !a.activityLogsSummary {
+		return
+	}
+	if a.activityDetailLoading.Peek() && a.activityDetail.Peek().ID == id {
+		return
+	}
+	a.cancelActivityDetailLoad()
+	summary, _ := activityLogByID(a.activityLogs.Peek(), id)
+	a.activityDetail.Set(summary)
+	a.activityDetailError.Set("")
+	a.bumpActivityDetailRev()
+	client := a.client
+	if client == nil {
+		return
+	}
+	a.activityDetailLoading.Set(true)
+	seq := a.activityDetailSeq
+	ctx, cancel := context.WithCancel(a.rootCtx)
+	a.activityDetailCancel = cancel
+	go func() {
+		defer cancel()
+		entry, err := client.Log(ctx, id)
+		if err != nil && ctx.Err() != nil {
+			return
+		}
+		a.postMain(func() {
+			if seq != a.activityDetailSeq {
+				return
+			}
+			a.activityDetailCancel = nil
+			a.activityDetailLoading.Set(false)
+			switch {
+			case err != nil:
+				a.activityDetailError.Set("Could not load the full task log: " + err.Error())
+			case entry.ID == "":
+				a.activityDetailError.Set("This task log is no longer available.")
+			default:
+				a.activityDetail.Set(entry)
+				a.activityDetailError.Set("")
+			}
+			a.bumpActivityDetailRev()
+		})
+	}()
+}
+
 // activityLoadError turns a failed activity refresh into a readable
 // message, naming timeouts plainly.
 func activityLoadError(err error) string {
@@ -238,9 +322,12 @@ func (a *desktopApp) loadActivityAsync() {
 		a.activityUsage.Set(logs.DiskUsageReport{})
 		a.activityHealth.Set(map[string]any{})
 		a.activityError.Set("")
+		a.activityLogsSummary = false
+		a.clearActivityDetail()
 		return
 	}
 	query := strings.TrimSpace(a.activityQuery.Peek())
+	a.cancelActivityDetailLoad()
 	if a.activityCancel != nil {
 		a.activityCancel()
 		a.activityCancel = nil
@@ -265,7 +352,10 @@ func (a *desktopApp) loadActivityAsync() {
 		)
 		var wg sync.WaitGroup
 		wg.Add(4)
-		go func() { defer wg.Done(); page, pageErr = client.Logs(ctx, logs.LogQuery{Limit: 100, Q: query}) }()
+		go func() {
+			defer wg.Done()
+			page, pageErr = client.Logs(ctx, logs.LogQuery{Limit: 100, Q: query, Summary: true})
+		}()
 		go func() { defer wg.Done(); summary, summaryErr = client.Summary(ctx) }()
 		go func() { defer wg.Done(); usage, usageErr = client.DiskUsage(ctx) }()
 		go func() { defer wg.Done(); health, healthErr = client.ActivityHealth(ctx) }()
@@ -287,6 +377,7 @@ func (a *desktopApp) loadActivityAsync() {
 			a.activityCancel = nil
 			a.activityLoading.Set(false)
 			if pageErr == nil {
+				a.activityLogsSummary = true
 				a.activityLogs.Set(page.Logs)
 				a.bumpActivityLogsRev()
 			}
@@ -305,13 +396,16 @@ func (a *desktopApp) loadActivityAsync() {
 				a.activityError.Set("")
 			}
 			if pageErr == nil {
-				if _, ok := activityLogByID(page.Logs, a.activitySelectedID.Peek()); !ok {
+				selected := a.activitySelectedID.Peek()
+				if _, ok := activityLogByID(page.Logs, selected); !ok {
 					if len(page.Logs) > 0 {
-						a.activitySelectedID.Set(page.Logs[0].ID)
+						selected = page.Logs[0].ID
 					} else {
-						a.activitySelectedID.Set("")
+						selected = ""
 					}
+					a.activitySelectedID.Set(selected)
 				}
+				a.loadActivityDetailAsync(selected)
 			}
 		})
 	}()
@@ -322,6 +416,9 @@ func (a *desktopApp) activityView() {
 	ui.Watch(a.activitySelectedID.Get, func(id, prev string) {
 		if id != prev {
 			a.activityTab.Set(0)
+			if id != "" {
+				a.loadActivityDetailAsync(id)
+			}
 		}
 	})
 	ui.Column().Key("page:activity").Style(pageColumn, motionPage, pageEnter, pageExit).Children(func() {
@@ -337,7 +434,7 @@ func (a *desktopApp) activityView() {
 					}).Style(smallMutedStyle, s.SingleLine(true), s.MinWidth(0))
 				})
 			})
-			iconButton(icons.refresh, "Refresh activity", a.loadActivityAsync).Disabled(func() bool {
+			iconButton(icons.refresh, "Refresh activity", a.refreshActivity).Disabled(func() bool {
 				return !a.isOnline() || a.activityLoading.Get()
 			})
 			iconMenuButton(icons.more, "More activity actions", func(menu *ui.Menu) {
@@ -352,7 +449,7 @@ func (a *desktopApp) activityView() {
 			ui.Row().Style(bannerStyle).Children(func() {
 				ui.Icon(icons.alert).Style(s.Width(15), s.Height(15), s.TextColor(tokens.Warning), s.NoShrink(true))
 				ui.Text(a.activityError).Style(smallMutedStyle, s.Grow(1), s.MinWidth(0))
-				ui.Button("Retry").OnClick(a.loadActivityAsync).Disabled(func() bool {
+				ui.Button("Retry").OnClick(a.refreshActivity).Disabled(func() bool {
 					return !a.isOnline() || a.activityLoading.Get()
 				})
 				iconButtonSized(icons.close, "Dismiss activity error", func() { a.activityError.Set("") }, iconBtnSm, iconGlyphSm)
@@ -394,6 +491,7 @@ func (a *desktopApp) activityView() {
 				}).Style(activityMetricValue)
 			})
 		})
+		a.activityHeatmapPanel()
 		ui.Row().Style(activityHealthLine).Children(func() {
 			ui.Text(func() string {
 				backend := a.sfBackend.Get()
@@ -423,7 +521,7 @@ func (a *desktopApp) activityView() {
 				ui.Show(func() bool { return len(a.activityLogs.Get()) == 0 && a.activityError.Get() != "" }, func() {
 					ui.Column().Style(pageBody).Children(func() {
 						emptyStateView(icons.activity, "Task logs could not be loaded",
-							"Check the connection and try again.", "Retry", a.loadActivityAsync)
+							"Check the connection and try again.", "Retry", a.refreshActivity)
 					})
 				}, func() {
 					ui.Show(func() bool { return size.Get().Width >= 1000 }, func() {
@@ -533,24 +631,52 @@ func activityRowLabel(item logs.TaskLog) string {
 func (a *desktopApp) activityDetailView() {
 	ui.Column().Style(activityDetailStyle).Children(func() {
 		ui.DynamicOn(func() string {
-			return fmt.Sprintf("%s\x00%d", a.activitySelectedID.Get(), a.activityLogsRev.Get())
+			return fmt.Sprintf("%s\x00%d\x00%d", a.activitySelectedID.Get(), a.activityLogsRev.Get(), a.activityDetailRev.Get())
 		}, func(key string) {
-			id, _, _ := strings.Cut(key, "\x00")
+			parts := strings.SplitN(key, "\x00", 2)
+			id := parts[0]
 			item, ok := activityLogByID(a.activityLogs.Peek(), id)
+			detail := a.activityDetail.Peek()
+			activeDetail := id != "" && detail.ID == id
+			if activeDetail {
+				item = detail
+				ok = true
+			}
 			if !ok {
 				ui.Column().Style(activityDetailEmptyStyle).Children(func() {
 					ui.Text("Select a task to inspect its log.").Style(mutedTextStyle)
 				})
 				return
 			}
-			a.activityDetailContent(item)
+			loading := activeDetail && a.activityDetailLoading.Peek()
+			detailErr := ""
+			if activeDetail {
+				detailErr = a.activityDetailError.Peek()
+			}
+			a.activityDetailContent(item, loading, detailErr)
 		})
 	})
 }
 
-func (a *desktopApp) activityDetailContent(item logs.TaskLog) {
+func (a *desktopApp) activityDetailContent(item logs.TaskLog, loading bool, detailErr string) {
 	ui.Column().Style(activityDetailStyle, activityDetailMotion, activityDetailEnter, activityDetailExit).Children(func() {
 		a.activityHeaderView(item)
+		if loading {
+			ui.Column().Style(activityDetailEmptyStyle).Children(func() {
+				ui.Spinner().Label("Loading task log").Style(s.Width(24), s.Height(24), s.TextColor(tokens.Accent))
+				ui.Text("Loading task log…").Style(smallMutedStyle)
+			})
+			return
+		}
+		if detailErr != "" {
+			ui.Column().Style(activityDetailEmptyStyle).Children(func() {
+				ui.Icon(icons.alert).Style(s.Width(22), s.Height(22), s.TextColor(tokens.Warning))
+				ui.Text("Could not load the full task log").Style(mutedTextStyle)
+				ui.Text(detailErr).Style(smallMutedStyle, s.MaxLines(3))
+				ui.Button("Retry").OnClick(func() { a.loadActivityDetailAsync(item.ID) })
+			})
+			return
+		}
 		labels := []string{
 			"Reply",
 			fmt.Sprintf("Tools (%d)", len(item.Tools)),
@@ -1176,7 +1302,8 @@ func (a *desktopApp) cleanupLogs() {
 			}
 			a.activityError.Set("")
 			a.showToastSuccess(fmt.Sprintf("Deleted %d log file(s), freed %s.", len(cleaned.Deleted), formatBytes(cleaned.FreedBytes)))
-			a.loadActivityAsync()
+			a.clearHeatmapCache()
+			a.refreshActivity()
 		})
 	}()
 }

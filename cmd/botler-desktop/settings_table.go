@@ -475,6 +475,13 @@ func settingsSections(a *desktopApp) []settingSection {
 							if err := a.cache.Clear(); err != nil {
 								a.setSettingsStatus("Clear cache failed: " + err.Error())
 							} else {
+								a.clearHeatmapCache()
+								if a.client != nil {
+									a.loadHeatmapAsync()
+								} else {
+									a.activityHeatmap.Set(heatmapState{})
+									a.bumpHeatmapRev()
+								}
 								a.setSettingsStatus("Local message cache cleared")
 								a.loadCachedTimeline()
 							}

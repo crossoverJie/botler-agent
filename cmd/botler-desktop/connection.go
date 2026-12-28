@@ -605,7 +605,7 @@ func (a *desktopApp) watchConnection(client *desktopclient.Client, seq int) {
 
 func (a *desktopApp) afterConnected() {
 	a.refreshTimeline()
-	a.loadActivityAsync()
+	a.refreshActivity()
 	a.loadSettingsAsync()
 	a.loadSystemPromptAsync()
 	a.loadBackupsAsync()
@@ -624,6 +624,11 @@ func (a *desktopApp) disconnect(detail string) {
 		a.watchStop = nil
 	}
 	a.cancelActivityLoad()
+	a.cancelHeatmapLoad()
+	a.activityHeatmap.Set(heatmapState{})
+	a.bumpHeatmapRev()
+	a.activityLogsSummary = false
+	a.clearActivityDetail()
 	a.client = nil
 	if a.remote != nil {
 		a.remote.Close()

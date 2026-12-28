@@ -344,7 +344,12 @@ func TestActivityFilterQueriesBackendAndFallsBackSelection(t *testing.T) {
 			if got := r.URL.Query().Get("q"); got != "needle" {
 				t.Errorf("log query q = %q, want needle", got)
 			}
-			_ = json.NewEncoder(w).Encode(logs.LogPage{Logs: []logs.TaskLog{first}, Total: 1})
+			if got := r.URL.Query().Get("summary"); got != "1" {
+				t.Errorf("log query summary = %q, want 1", got)
+			}
+			_ = json.NewEncoder(w).Encode(logs.LogPage{Logs: []logs.TaskLog{logs.ListEntry(first)}, Total: 1})
+		case "/v1/activity/logs/log-1":
+			_ = json.NewEncoder(w).Encode(first)
 		case "/v1/activity/summary":
 			_ = json.NewEncoder(w).Encode(logs.TaskSummary{})
 		case "/v1/activity/usage":
@@ -452,6 +457,77 @@ func TestActivityErrorShowsRetryAndKeepsData(t *testing.T) {
 	}
 	if _, ok := tester.AccessByRole(ui.RoleButton, "Dismiss activity error"); !ok {
 		t.Fatalf("dismiss button missing: %v", tester.Texts())
+	}
+}
+
+func TestActivityListLoadsFullLogOnSelection(t *testing.T) {
+	summary := logs.TaskLog{
+		ID: "log-1", TaskID: "task-1", Status: logs.StatusSuccess,
+		UserMessage: "summary question", Usage: logs.TokenUsageLog{Total: 100},
+	}
+	full := summary
+	full.ReplyText = "**full reply**"
+	full.Tools = []logs.ToolCallLog{{ID: "tool-1", Name: "read", Arguments: json.RawMessage(`{"path":"notes.md"}`)}}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/activity/logs":
+			if got := r.URL.Query().Get("summary"); got != "1" {
+				t.Errorf("log list summary = %q, want 1", got)
+			}
+			_ = json.NewEncoder(w).Encode(logs.LogPage{Logs: []logs.TaskLog{logs.ListEntry(summary)}, Total: 1})
+		case "/v1/activity/logs/log-1":
+			_ = json.NewEncoder(w).Encode(full)
+		case "/v1/activity/summary":
+			_ = json.NewEncoder(w).Encode(logs.TaskSummary{})
+		case "/v1/activity/usage":
+			_ = json.NewEncoder(w).Encode(logs.DiskUsageReport{})
+		case "/v1/activity/health":
+			_ = json.NewEncoder(w).Encode(map[string]any{})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	app := seededActivityApp(t, nil)
+	t.Cleanup(app.cancel)
+	app.client = desktopclient.NewClient(server.URL, "", server.Client())
+	done := make(chan func(), 8)
+	app.uiPost = func(fn func()) { done <- fn }
+	app.loadActivityAsync()
+	select {
+	case fn := <-done:
+		fn()
+	case <-time.After(5 * time.Second):
+		t.Fatal("activity list load did not finish")
+	}
+
+	tester := ui.NewTester(app.activityView, 1180, 780)
+	tester.Frame()
+	if !tester.HasText("Loading task log…") {
+		t.Fatalf("selected row did not show the full-log loading state: %v", tester.Texts())
+	}
+	if tester.HasText("full reply") {
+		t.Fatal("summary list unexpectedly carried the full reply")
+	}
+
+	select {
+	case fn := <-done:
+		fn()
+	case <-time.After(5 * time.Second):
+		t.Fatal("detail log load did not finish")
+	}
+	tester.Frame()
+	if !tester.HasText("full reply") {
+		t.Fatalf("detail did not show the full reply: %v", tester.Texts())
+	}
+	if !tester.HasText("Tools (1)") {
+		t.Fatalf("detail tabs were not rebuilt from the full log: %v", tester.Texts())
+	}
+	if untracked := tester.Untracked(); len(untracked) > 0 {
+		t.Errorf("detail load left untracked reads: %v", untracked)
 	}
 }
 

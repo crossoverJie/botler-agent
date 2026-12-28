@@ -85,6 +85,7 @@ func (a *desktopApp) sidebarView() {
 				ui.SidebarItem("activity", icons.activity, pageTitle("activity"))
 			})
 		}).Label("Navigation").Style(sidebarListStyle)
+		a.sidebarHeatmapView()
 		ui.Column().Style(s.Padding(6, 8), s.NoShrink(true)).Children(func() {
 			ui.Box().Focusable().Role(ui.RoleButton).Label("Settings").Style(sidebarFooterItemStyle).
 				OnClick(a.openSettings).Children(func() {

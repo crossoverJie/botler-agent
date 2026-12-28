@@ -214,6 +214,27 @@ type desktopApp struct {
 	activityUsage   *ui.Signal[logs.DiskUsageReport]
 	activityHealth  *ui.Signal[map[string]any]
 	activityError   *ui.Signal[string]
+	// activityHeatmap holds the day cells shared by the sidebar's recent
+	// activity grid and the Activity page's yearly grid; heatmapRev
+	// remakes those grids whenever the cells or the chosen metric change.
+	activityHeatmap    *ui.Signal[heatmapState]
+	activityHeatmapRev *ui.Signal[int]
+	heatmapMetric      *ui.Signal[int]
+	heatmapHover       *ui.Signal[heatmapHover]
+	heatmapLoadSeq     int
+	heatmapCancel      context.CancelFunc
+	// activityDetail is the full log of the selected task, fetched on demand
+	// because the list only carries lightweight entries.
+	activityDetail        *ui.Signal[logs.TaskLog]
+	activityDetailRev     *ui.Signal[int]
+	activityDetailLoading *ui.Signal[bool]
+	activityDetailError   *ui.Signal[string]
+	activityDetailSeq     int
+	activityDetailCancel  context.CancelFunc
+	// activityLogsSummary is true when the current list came from the
+	// lightweight summary endpoint and the selected row still needs its
+	// full log fetched.
+	activityLogsSummary bool
 
 	projects      *ui.Signal[[]homeProject]
 	activeProject *ui.Signal[string]
@@ -367,6 +388,14 @@ func newDesktopApp(profile desktopclient.Profile) *desktopApp {
 		activityUsage:         valueSignal(logs.DiskUsageReport{}),
 		activityHealth:        valueSignal(map[string]any{}),
 		activityError:         signal(""),
+		activityHeatmap:       valueSignal(heatmapState{}),
+		activityHeatmapRev:    signal(0),
+		heatmapMetric:         signal(heatmapMetricTasks),
+		heatmapHover:          valueSignal(heatmapHover{}),
+		activityDetail:        valueSignal(logs.TaskLog{}),
+		activityDetailRev:     signal(0),
+		activityDetailLoading: signal(false),
+		activityDetailError:   signal(""),
 		projects:              valueSignal([]homeProject{}),
 		activeProject:         signal(""),
 		projectError:          signal(""),

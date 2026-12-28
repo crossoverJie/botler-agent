@@ -145,6 +145,9 @@ type LogQuery struct {
 	Q      string
 	Limit  int
 	Offset int
+	// Summary asks the desktop API to return lightweight list entries without
+	// the heavy detail fields (reply, tools, conversation, prompts).
+	Summary bool
 }
 
 // LogPage is one page of query results.

@@ -20,6 +20,7 @@ type windowTokens struct {
 	Selection, Focus                              s.Color
 	Backdrop                                      s.Color
 	Danger, Warning, Success                      s.Color
+	Heat0, Heat1, Heat2, Heat3, Heat4             s.Color
 }
 
 var tokens = windowTokens{
@@ -75,6 +76,14 @@ var tokens = windowTokens{
 	Danger:  s.LightDark(s.Hex("#D04545"), s.Hex("#F06A6A")),
 	Warning: s.LightDark(s.Hex("#C08A14"), s.Hex("#E7B445")),
 	Success: s.LightDark(s.Hex("#1F9D73"), s.Hex("#3FCF98")),
+
+	// Heatmap cells: Heat0 is a quiet day, Heat1..Heat4 step the brand
+	// accent from a faint tint to full strength in both appearances.
+	Heat0: s.LightDark(s.RGBA(17, 20, 23, 0.07), s.RGBA(255, 255, 255, 0.07)),
+	Heat1: s.LightDark(s.RGBA(37, 104, 190, 0.18), s.RGBA(106, 170, 245, 0.18)),
+	Heat2: s.LightDark(s.RGBA(37, 104, 190, 0.38), s.RGBA(106, 170, 245, 0.38)),
+	Heat3: s.LightDark(s.RGBA(37, 104, 190, 0.62), s.RGBA(106, 170, 245, 0.62)),
+	Heat4: s.LightDark(s.RGBA(37, 104, 190, 0.88), s.RGBA(106, 170, 245, 0.88)),
 }
 
 // tokenColor resolves a token to the given appearance, for the places that
