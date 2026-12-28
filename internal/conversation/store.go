@@ -39,11 +39,13 @@ type Turn struct {
 	TaskID          string   `json:"task_id,omitempty"`
 	Source          string   `json:"source,omitempty"`
 	Status          string   `json:"status,omitempty"`
-	ID              string   `json:"id,omitempty"`
-	Seq             uint64   `json:"seq,omitempty"`
-	Epoch           uint64   `json:"epoch,omitempty"`
-	UserOriginal    int      `json:"user_original_chars,omitempty"`
-	ReplyOriginal   int      `json:"assistant_original_chars,omitempty"`
+	// DurationMs is the backend task execution time of this turn, when known.
+	DurationMs    int64  `json:"duration_ms,omitempty"`
+	ID            string `json:"id,omitempty"`
+	Seq           uint64 `json:"seq,omitempty"`
+	Epoch         uint64 `json:"epoch,omitempty"`
+	UserOriginal  int    `json:"user_original_chars,omitempty"`
+	ReplyOriginal int    `json:"assistant_original_chars,omitempty"`
 }
 
 var sessionKeyRe = regexp.MustCompile(`^[a-zA-Z0-9_:-]+$`)
@@ -103,7 +105,7 @@ func normalizeTurn(t Turn) (Turn, bool) {
 	return Turn{
 		TS: t.TS, Project: t.Project, Projects: projects, User: user, UserImages: images,
 		Assistant: assistant, AssistantImages: assistantImages, TaskID: t.TaskID, Source: t.Source, Status: t.Status,
-		ID: t.ID, Seq: t.Seq, Epoch: t.Epoch,
+		DurationMs: t.DurationMs, ID: t.ID, Seq: t.Seq, Epoch: t.Epoch,
 		UserOriginal: userOriginal, ReplyOriginal: assistantOriginal,
 	}, true
 }

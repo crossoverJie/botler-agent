@@ -322,7 +322,26 @@ func (a *desktopApp) watchConnection(client *desktopclient.Client, seq int) {
 				return
 			case <-ticker.C:
 			}
-			if _, err := client.Health(ctx); err != nil {
+			// Ride out a single transient blip before calling the backend
+			// offline: one failed health check on a relayed tailnet link is
+			// not a lost connection.
+			var err error
+			for attempt := 0; attempt < 2; attempt++ {
+				if _, err = client.Health(ctx); err == nil {
+					break
+				}
+				if ctx.Err() != nil {
+					return
+				}
+				if attempt == 0 {
+					select {
+					case <-time.After(time.Second):
+					case <-ctx.Done():
+						return
+					}
+				}
+			}
+			if err != nil {
 				if ctx.Err() != nil {
 					return
 				}
@@ -372,6 +391,46 @@ func (a *desktopApp) markOffline(err error) {
 		detail = err.Error()
 	}
 	a.disconnect(detail)
+	a.scheduleReconnect()
+}
+
+// scheduleReconnect brings a remote Tailscale client back on its own after a
+// dropped connection, backing off between attempts. Local backends keep the
+// manual Retry button so a deliberately stopped backend is not restarted.
+func (a *desktopApp) scheduleReconnect() {
+	if a.reconnectActive || a.profile.Role != desktopclient.RoleClient || a.rootCtx.Err() != nil {
+		return
+	}
+	a.reconnectActive = true
+	delays := []time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second, 20 * time.Second, 30 * time.Second, 30 * time.Second}
+	go func() {
+		defer a.postMain(func() { a.reconnectActive = false })
+		for _, delay := range delays {
+			select {
+			case <-time.After(delay):
+			case <-a.rootCtx.Done():
+				return
+			}
+			state := make(chan string, 1)
+			a.postMain(func() {
+				switch {
+				case a.client != nil:
+					state <- "online"
+				case a.profile.Role != desktopclient.RoleClient:
+					state <- "stop"
+				case a.connecting:
+					state <- "wait"
+				default:
+					a.connect()
+					state <- "started"
+				}
+			})
+			switch <-state {
+			case "online", "stop":
+				return
+			}
+		}
+	}()
 }
 
 func (a *desktopApp) refreshTimeline() {

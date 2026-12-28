@@ -23,6 +23,10 @@ import (
 const (
 	maxResponseBody = 32 << 20
 	requestTimeout  = 30 * time.Second
+	// submitBaseTimeout leaves room for a slow tailnet link to deliver a chat
+	// submission; extra time is added per uploaded byte below.
+	submitBaseTimeout   = 60 * time.Second
+	submitMinThroughput = 64 << 10 // bytes per second used to size the upload budget
 )
 
 // APIError is a non-2xx desktop API response.
@@ -89,10 +93,14 @@ func (c *Client) newRequest(ctx context.Context, method, target string, body any
 }
 
 func (c *Client) doJSON(ctx context.Context, method, path string, query url.Values, body, out any) error {
+	return c.doJSONTimeout(ctx, requestTimeout, method, path, query, body, out)
+}
+
+func (c *Client) doJSONTimeout(ctx context.Context, timeout time.Duration, method, path string, query url.Values, body, out any) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	req, err := c.newRequest(ctx, method, c.endpoint(path, query), body)
 	if err != nil {
@@ -144,20 +152,25 @@ func (c *Client) Timeline(ctx context.Context, before string, limit int) (Timeli
 	return out, err
 }
 
-// Submit starts one chat task and returns its task id.
-func (c *Client) Submit(ctx context.Context, message, projectHint string, images []ImageInput) (string, error) {
+// Submit starts one chat task and returns its task id. requestID is the client-generated UUID that
+// becomes the task id, so retrying the same submission is idempotent on the backend.
+func (c *Client) Submit(ctx context.Context, requestID, message, projectHint string, images []ImageInput) (string, error) {
 	type imagePayload struct {
 		Data     string `json:"data"`
 		MimeType string `json:"mime_type"`
 	}
 	payloadImages := make([]imagePayload, 0, len(images))
+	bodySize := len(message) + len(projectHint) + len(requestID) + 128
 	for _, image := range images {
+		encoded := base64.StdEncoding.EncodeToString(image.Data)
+		bodySize += len(encoded) + len(image.MimeType) + 32
 		payloadImages = append(payloadImages, imagePayload{
-			Data:     base64.StdEncoding.EncodeToString(image.Data),
+			Data:     encoded,
 			MimeType: image.MimeType,
 		})
 	}
 	body := map[string]any{
+		"request_id":   requestID,
 		"message":      message,
 		"project_hint": projectHint,
 		"images":       payloadImages,
@@ -165,8 +178,18 @@ func (c *Client) Submit(ctx context.Context, message, projectHint string, images
 	var out struct {
 		TaskID string `json:"task_id"`
 	}
-	err := c.doJSON(ctx, http.MethodPost, "/v1/chat", nil, body, &out)
+	err := c.doJSONTimeout(ctx, submitTimeout(bodySize), http.MethodPost, "/v1/chat", nil, body, &out)
 	return out.TaskID, err
+}
+
+// submitTimeout scales the upload budget with the request body, so a large image over a slow
+// relayed tailnet path is not cut off at the generic request timeout.
+func submitTimeout(bodySize int) time.Duration {
+	if bodySize <= 0 {
+		return submitBaseTimeout
+	}
+	extra := time.Duration(bodySize/submitMinThroughput+1) * time.Second
+	return submitBaseTimeout + extra
 }
 
 // Image fetches an image stored under the backend's DATA_ROOT by its path.

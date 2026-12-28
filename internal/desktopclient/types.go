@@ -29,6 +29,8 @@ type TimelineItem struct {
 	Project string   `json:"project,omitempty"`
 	TaskID  string   `json:"task_id,omitempty"`
 	Status  string   `json:"status,omitempty"`
+	// DurationMs is the backend task execution time of an assistant reply, 0 when unknown.
+	DurationMs int64 `json:"duration_ms,omitempty"`
 }
 
 // TimelineResponse is one server page. Items are oldest-first.

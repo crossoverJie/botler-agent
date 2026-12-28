@@ -48,7 +48,7 @@ func TestLoopbackAuthStreamingAndCancel(t *testing.T) {
 	if health, err := client.Health(context.Background()); err != nil || !health.OK {
 		t.Fatalf("health = %+v, err = %v", health, err)
 	}
-	taskID, err := client.Submit(context.Background(), "hello", "", nil)
+	taskID, err := client.Submit(context.Background(), "", "hello", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestTaskCompletionIsFetchableByID(t *testing.T) {
 	server := httptest.NewServer(api.LocalHandler("secret"))
 	defer server.Close()
 	client := desktopclient.NewClient(server.URL, "secret", server.Client())
-	taskID, err := client.Submit(context.Background(), "hello", "", nil)
+	taskID, err := client.Submit(context.Background(), "", "hello", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

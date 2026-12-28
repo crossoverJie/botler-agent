@@ -1,6 +1,10 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -10,6 +14,7 @@ import (
 	"time"
 
 	"github.com/crossoverJie/botler-agent/internal/desktopclient"
+	"github.com/crossoverJie/botler-agent/internal/version"
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
@@ -247,7 +252,12 @@ func (a *desktopApp) assistantMessageView(message *chatMessage, row ui.ListRow) 
 			ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6)).Children(func() {
 				ui.Box().Style(s.Width(6), s.Height(6), s.Radius(999), s.Background(s.Palette.TextMuted)).
 					Style(ui.LiveOpacity(func() float32 { return 0.35 + 0.65*pulse.Get() }))
-				ui.Text("Thinking…").Style(rem(12), s.TextColor(s.Palette.TextMuted))
+				ui.Text(func() string {
+					if messageStatus(message) == "sending" {
+						return "Sending…"
+					}
+					return "Thinking…"
+				}).Style(rem(12), s.TextColor(s.Palette.TextMuted))
 			})
 		})
 		md := markdown.Stream(message.text, message.done, &chatMarkdownOptions)
@@ -265,6 +275,30 @@ func messageStatus(message *chatMessage) string {
 		return ""
 	}
 	return message.status.Get()
+}
+
+// messageDurationMs is the backend execution time shown on a reply, 0 when unknown.
+func messageDurationMs(message *chatMessage) int64 {
+	if message == nil || message.durationMs == nil {
+		return 0
+	}
+	return message.durationMs.Get()
+}
+
+// durationLabel formats a task duration compactly: 12.4s, 1m 05s, 1h 02m.
+func durationLabel(ms int64) string {
+	if ms <= 0 {
+		return ""
+	}
+	d := time.Duration(ms) * time.Millisecond
+	switch {
+	case d < time.Minute:
+		return fmt.Sprintf("%.1fs", d.Seconds())
+	case d < time.Hour:
+		return fmt.Sprintf("%dm %02ds", int(d.Minutes()), int(d.Seconds())%60)
+	default:
+		return fmt.Sprintf("%dh %02dm", int(d.Hours()), int(d.Minutes())%60)
+	}
 }
 
 func assistantStatus(message *chatMessage) string {
@@ -528,60 +562,183 @@ func (a *desktopApp) sendChat() {
 	if text == "" && len(attachments) == 0 {
 		return
 	}
+	fingerprint := submitFingerprint(text, attachments)
+	requestID := a.pendingRequestID
+	if requestID == "" || a.pendingRequestHash != fingerprint {
+		requestID = version.NewID()
+	}
+	a.pendingRequestID = requestID
+	a.pendingRequestHash = fingerprint
 	images := make([]desktopclient.ImageInput, 0, len(attachments))
 	for _, attachment := range attachments {
-		images = append(images, desktopclient.ImageInput{Data: attachment.data, MimeType: attachment.mimeType})
+		data, mimeType := prepareUploadImage(attachment.data, attachment.mimeType)
+		images = append(images, desktopclient.ImageInput{Data: data, MimeType: mimeType})
+	}
+	// Show the message at once, with a local echo whose ids use the request
+	// id the backend turns into the task id: the reader sees what was sent
+	// while a slow tailnet upload is still on its way.
+	now := time.Now().UnixMilli()
+	localImages := localChatImages(attachments)
+	user := &chatMessage{
+		id:        "local:" + requestID + ":user",
+		createdAt: now,
+		role:      "user",
+		source:    "desktop",
+		taskID:    requestID,
+		text:      ui.NewSignal(text),
+		done:      ui.NewSignal(true),
+		bitmaps:   valueSignal(localImages),
+	}
+	assistant := &chatMessage{
+		id:         "local:" + requestID + ":assistant",
+		createdAt:  now + 1,
+		role:       "assistant",
+		source:     "desktop",
+		taskID:     requestID,
+		text:       ui.NewSignal(""),
+		done:       ui.NewSignal(false),
+		status:     ui.NewSignal("sending"),
+		revealed:   ui.NewSignal(false),
+		bitmaps:    valueSignal([]chatImage{}),
+		durationMs: valueSignal(int64(0)),
 	}
 	a.sending.Set(true)
+	a.chatError.Set("")
+	a.messages.Update(func(items []*chatMessage) []*chatMessage {
+		return append(items, user, assistant)
+	})
+	a.scrollToLatest()
 	go func() {
-		localImages := localChatImages(attachments)
-		taskID, err := client.Submit(a.rootCtx, text, "", images)
-		a.win.Update(func() {
-			a.sending.Set(false)
-			if err != nil {
-				a.chatError.Set("Could not send: " + err.Error())
-				if _, ok := err.(*desktopclient.APIError); !ok {
-					a.markOffline(err)
+		taskID, err := client.Submit(a.rootCtx, requestID, text, "", images)
+		if _, apiErr := isAPIError(err); err != nil && !apiErr {
+			// The backend may have accepted the upload before the response
+			// was lost. Ask it for the task by request id before reporting a
+			// failure; retrying with the same id is idempotent either way.
+			taskID, err = a.reconcileSubmit(client, requestID)
+		}
+		if err != nil {
+			_, apiErr := isAPIError(err)
+			a.postMain(func() {
+				a.sending.Set(false)
+				a.removeLocalMessages(user, assistant)
+				if apiErr {
+					a.pendingRequestID = ""
+					a.pendingRequestHash = ""
 				}
-				return
-			}
-			now := time.Now().UnixMilli()
-			user := &chatMessage{
-				id:        "local:" + taskID + ":user",
-				createdAt: now,
-				role:      "user",
-				source:    "desktop",
-				taskID:    taskID,
-				text:      ui.NewSignal(text),
-				done:      ui.NewSignal(true),
-				bitmaps:   valueSignal(localImages),
-			}
-			assistant := &chatMessage{
-				id:        "local:" + taskID + ":assistant",
-				createdAt: now + 1,
-				role:      "assistant",
-				source:    "desktop",
-				taskID:    taskID,
-				text:      ui.NewSignal(""),
-				done:      ui.NewSignal(false),
-				status:    ui.NewSignal(""),
-				revealed:  ui.NewSignal(false),
-				bitmaps:   valueSignal([]chatImage{}),
+				a.chatError.Set("Could not send: " + err.Error())
+			})
+			return
+		}
+		a.postMain(func() {
+			a.sending.Set(false)
+			a.pendingRequestID = ""
+			a.pendingRequestHash = ""
+			if taskID != requestID {
+				// An older backend assigned its own task id; rebuild the
+				// local echo under the id its timeline will use.
+				a.removeLocalMessages(user, assistant)
+				user.id = "local:" + taskID + ":user"
+				user.taskID = taskID
+				assistant.id = "local:" + taskID + ":assistant"
+				assistant.taskID = taskID
+				a.messages.Update(func(items []*chatMessage) []*chatMessage {
+					return append(items, user, assistant)
+				})
 			}
 			a.draft.Set("")
 			a.attachments.Set([]chatAttachment{})
 			a.chatError.Set("")
 			a.cancelRequested.Set(false)
+			assistant.status.Set("")
 			a.pending[taskID] = assistant
-			a.messages.Update(func(items []*chatMessage) []*chatMessage {
-				return append(items, user, assistant)
-			})
 			a.activeTaskID.Set(taskID)
 			a.streaming.Set(true)
 			a.scrollToLatest()
 			a.streamTask(client, taskID, assistant)
 		})
 	}()
+}
+
+// submitFingerprint identifies the payload of a send, so a retry after an
+// unconfirmed failure reuses the request id only when nothing was edited.
+func submitFingerprint(text string, attachments []chatAttachment) string {
+	h := sha256.New()
+	write := func(data []byte) {
+		var size [8]byte
+		binary.BigEndian.PutUint64(size[:], uint64(len(data)))
+		_, _ = h.Write(size[:])
+		_, _ = h.Write(data)
+	}
+	write([]byte(text))
+	var count [4]byte
+	binary.BigEndian.PutUint32(count[:], uint32(len(attachments)))
+	_, _ = h.Write(count[:])
+	for _, attachment := range attachments {
+		write([]byte(attachment.mimeType))
+		write(attachment.data)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// errSubmitUnconfirmed is reported when a submission failed on the wire and
+// the backend has no task with that request id: safe for the reader to retry.
+var errSubmitUnconfirmed = errors.New("backend has no record of the message (safe to retry)")
+
+// reconcileSubmit asks the backend whether an ambiguous submission reached
+// it. A 404 is definitive (not received); network errors are retried briefly.
+func (a *desktopApp) reconcileSubmit(client *desktopclient.Client, requestID string) (string, error) {
+	delays := []time.Duration{0, time.Second, 2 * time.Second, 4 * time.Second}
+	var lastErr error
+	for _, delay := range delays {
+		if delay > 0 {
+			select {
+			case <-time.After(delay):
+			case <-a.rootCtx.Done():
+				return "", a.rootCtx.Err()
+			}
+		}
+		snapshot, err := client.Task(a.rootCtx, requestID)
+		if err == nil {
+			if snapshot.TaskID != "" {
+				return snapshot.TaskID, nil
+			}
+			return requestID, nil
+		}
+		if apiErr, ok := isAPIError(err); ok && apiErr.Status == http.StatusNotFound {
+			return "", errSubmitUnconfirmed
+		}
+		lastErr = err
+	}
+	if lastErr == nil {
+		lastErr = errSubmitUnconfirmed
+	}
+	return "", lastErr
+}
+
+func isAPIError(err error) (*desktopclient.APIError, bool) {
+	var apiErr *desktopclient.APIError
+	if errors.As(err, &apiErr) {
+		return apiErr, true
+	}
+	return nil, false
+}
+
+// removeLocalMessages takes the optimistic local echo of a failed send out of
+// the timeline, leaving the real messages around it untouched.
+func (a *desktopApp) removeLocalMessages(remove ...*chatMessage) {
+	drop := make(map[*chatMessage]bool, len(remove))
+	for _, message := range remove {
+		drop[message] = true
+	}
+	a.messages.Update(func(items []*chatMessage) []*chatMessage {
+		out := make([]*chatMessage, 0, len(items))
+		for _, item := range items {
+			if !drop[item] {
+				out = append(out, item)
+			}
+		}
+		return out
+	})
 }
 
 func (a *desktopApp) scrollToLatest() {
@@ -616,7 +773,7 @@ func (a *desktopApp) followStream() {
 func (a *desktopApp) streamTask(client *desktopclient.Client, taskID string, assistant *chatMessage) {
 	go func() {
 		err := client.Stream(a.rootCtx, taskID, func(event desktopclient.StreamEvent) {
-			a.win.Update(func() {
+			a.postMain(func() {
 				switch event.Type {
 				case "text.delta":
 					assistant.text.Set(event.Text)
@@ -634,22 +791,30 @@ func (a *desktopApp) streamTask(client *desktopclient.Client, taskID string, ass
 }
 
 func (a *desktopApp) recoverTask(client *desktopclient.Client, taskID string, assistant *chatMessage, streamErr error) {
-	for attempt := 0; attempt < 5; attempt++ {
+	delay := 500 * time.Millisecond
+	for attempt := 0; attempt < 7; attempt++ {
 		if a.rootCtx.Err() != nil {
 			return
 		}
 		snapshot, err := client.Task(a.rootCtx, taskID)
 		if err == nil && (snapshot.Status == "completed" || snapshot.Status == "failed") {
-			a.win.Update(func() { a.finishTask(snapshot, assistant) })
+			a.postMain(func() { a.finishTask(snapshot, assistant) })
 			return
 		}
 		if err == nil && snapshot.Status == "running" {
 			a.streamTask(client, taskID, assistant)
 			return
 		}
-		time.Sleep(500 * time.Millisecond)
+		select {
+		case <-time.After(delay):
+		case <-a.rootCtx.Done():
+			return
+		}
+		if delay < 8*time.Second {
+			delay *= 2
+		}
 	}
-	a.win.Update(func() {
+	a.postMain(func() {
 		a.streaming.Set(false)
 		a.cancelRequested.Set(false)
 		a.markOffline(streamErr)
@@ -660,6 +825,10 @@ func (a *desktopApp) recoverTask(client *desktopclient.Client, taskID string, as
 func (a *desktopApp) finishTask(snapshot desktopclient.TaskSnapshot, assistant *chatMessage) {
 	if assistant.done.Peek() {
 		return
+	}
+	if snapshot.FinishedAt > 0 && snapshot.CreatedAt > 0 && snapshot.FinishedAt >= snapshot.CreatedAt &&
+		assistant.durationMs != nil {
+		assistant.durationMs.Set(snapshot.FinishedAt - snapshot.CreatedAt)
 	}
 	if snapshot.Status == "completed" {
 		assistant.text.Set(snapshot.Text)
@@ -706,7 +875,7 @@ func (a *desktopApp) resumeActiveTask() {
 	}
 	go func() {
 		snapshot, err := client.Task(a.rootCtx, taskID)
-		a.win.Update(func() {
+		a.postMain(func() {
 			if err != nil {
 				a.chatError.Set("Could not restore task " + taskID + ": " + err.Error())
 				return
@@ -731,7 +900,7 @@ func (a *desktopApp) cancelActive() {
 	go func() {
 		err := client.Cancel(a.rootCtx, taskID)
 		if err != nil {
-			a.win.Update(func() {
+			a.postMain(func() {
 				a.cancelRequested.Set(false)
 				a.chatError.Set("Could not cancel task: " + err.Error())
 			})

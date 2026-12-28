@@ -437,6 +437,16 @@ func (a *desktopApp) assistantIdentityView(message *chatMessage, row ui.ListRow)
 			}
 		})
 		ui.Spacer()
+		ui.Show(func() bool { return messageDurationMs(message) > 0 }, func() {
+			ui.Text(func() string { return durationLabel(messageDurationMs(message)) }).
+				Style(rem(11), s.TextColor(textFaint), s.FontFeatures("tnum"), s.NoWrap(true)).
+				Label(func() string {
+					if label := durationLabel(messageDurationMs(message)); label != "" {
+						return "Task duration " + label
+					}
+					return "Task duration"
+				})
+		})
 		a.copyButton(message)
 	})
 }

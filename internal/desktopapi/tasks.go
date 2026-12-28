@@ -3,6 +3,7 @@ package desktopapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"time"
@@ -42,10 +43,23 @@ type TaskSnapshot struct {
 
 // SubmitInput is one desktop chat submission.
 type SubmitInput struct {
+	// RequestID is the client-generated UUID v4 used as the task id. A repeat
+	// submission with the same id is deduplicated against the existing task.
+	RequestID string
+	// Fingerprint identifies the submitted payload so that an id reused with
+	// different content is rejected instead of silently dropped.
+	Fingerprint   string
 	Message       string
 	ProjectHint   string
 	InboundImages []agentrt.InboundImage
 }
+
+var (
+	// errRequestConflict reports a request id reused with a different payload.
+	errRequestConflict = errors.New("request_id was already used for a different message")
+	// errRequestExpired reports a retry whose task was already evicted.
+	errRequestExpired = errors.New("request has already completed and expired")
+)
 
 type streamEvent struct {
 	Type string
@@ -53,8 +67,9 @@ type streamEvent struct {
 }
 
 type desktopTask struct {
-	id        string
-	createdAt int64
+	id          string
+	fingerprint string
+	createdAt   int64
 
 	mu            sync.Mutex
 	cond          *sync.Cond
@@ -222,10 +237,15 @@ type taskManager struct {
 	root     context.Context
 	dispatch DispatchFunc
 
-	mu    sync.Mutex
-	tasks map[string]*desktopTask
-	order []string
+	mu         sync.Mutex
+	tasks      map[string]*desktopTask
+	order      []string
+	tombstones map[string]string
+	tombOrder  []string
 }
+
+// maxTombstones bounds the remembered evicted request ids.
+const maxTombstones = 512
 
 func newTaskManager(ctx context.Context, fn DispatchFunc) *taskManager {
 	if ctx == nil {
@@ -234,14 +254,40 @@ func newTaskManager(ctx context.Context, fn DispatchFunc) *taskManager {
 	if fn == nil {
 		fn = dispatch.Dispatch
 	}
-	return &taskManager{root: ctx, dispatch: fn, tasks: map[string]*desktopTask{}}
+	return &taskManager{
+		root:       ctx,
+		dispatch:   fn,
+		tasks:      map[string]*desktopTask{},
+		tombstones: map[string]string{},
+	}
 }
 
-func (m *taskManager) submit(in SubmitInput) string {
-	id := version.NewID()
+// submit creates and starts a task. When the caller supplies a request id that already has a
+// task with the same fingerprint, the existing task id is returned without dispatching again.
+func (m *taskManager) submit(in SubmitInput) (string, error) {
+	id := strings.TrimSpace(in.RequestID)
+	if id == "" {
+		id = version.NewID()
+	}
+	m.mu.Lock()
+	if existing, ok := m.tasks[id]; ok {
+		if existing.fingerprint == in.Fingerprint {
+			m.mu.Unlock()
+			return id, nil
+		}
+		m.mu.Unlock()
+		return "", errRequestConflict
+	}
+	if fingerprint, ok := m.tombstones[id]; ok {
+		m.mu.Unlock()
+		if fingerprint == in.Fingerprint {
+			return "", errRequestExpired
+		}
+		return "", errRequestConflict
+	}
 	ctx, cancel := context.WithCancel(m.root)
 	task := newDesktopTask(id, cancel)
-	m.mu.Lock()
+	task.fingerprint = in.Fingerprint
 	m.tasks[id] = task
 	m.order = append(m.order, id)
 	m.evictLocked()
@@ -268,7 +314,7 @@ func (m *taskManager) submit(in SubmitInput) string {
 		}
 		task.complete(res)
 	}()
-	return id
+	return id, nil
 }
 
 func (m *taskManager) evictLocked() {
@@ -284,6 +330,21 @@ func (m *taskManager) evictLocked() {
 		}
 		delete(m.tasks, id)
 		m.order = m.order[1:]
+		m.recordTombstoneLocked(id, task.fingerprint)
+	}
+}
+
+// recordTombstoneLocked remembers an evicted request id so a late retry is not run twice.
+func (m *taskManager) recordTombstoneLocked(id, fingerprint string) {
+	if id == "" {
+		return
+	}
+	m.tombstones[id] = fingerprint
+	m.tombOrder = append(m.tombOrder, id)
+	for len(m.tombOrder) > maxTombstones {
+		oldest := m.tombOrder[0]
+		m.tombOrder = m.tombOrder[1:]
+		delete(m.tombstones, oldest)
 	}
 }
 

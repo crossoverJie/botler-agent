@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"tailscale.com/tsnet"
 )
@@ -55,6 +56,12 @@ func ConnectRemote(ctx context.Context, profile Profile, onLoginURL func(string)
 		DialContext: func(dialCtx context.Context, _, _ string) (net.Conn, error) {
 			return server.Dial(dialCtx, "tcp", dialEndpoint)
 		},
+		// A tailnet connection that silently went away can take a while to
+		// notice; bound the wait for response headers (this starts after the
+		// request body is fully written) and drop idle connections the relay
+		// path may have forgotten.
+		ResponseHeaderTimeout: 60 * time.Second,
+		IdleConnTimeout:       60 * time.Second,
 	}
 	return &RemoteConnector{
 		server: server,

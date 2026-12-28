@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -122,7 +124,7 @@ func TestChatImagePayloadReachesDispatch(t *testing.T) {
 	server := httptest.NewServer(api.LocalHandler("secret"))
 	defer server.Close()
 	client := desktopclient.NewClient(server.URL, "secret", server.Client())
-	taskID, err := client.Submit(context.Background(), "", "", []desktopclient.ImageInput{{
+	taskID, err := client.Submit(context.Background(), "", "", "", []desktopclient.ImageInput{{
 		Data:     imageData,
 		MimeType: "image/png",
 	}})
@@ -141,7 +143,7 @@ func TestChatImagePayloadReachesDispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	pngData := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 0}
-	taskID, err = client.Submit(context.Background(), "", "", []desktopclient.ImageInput{{Data: pngData}})
+	taskID, err = client.Submit(context.Background(), "", "", "", []desktopclient.ImageInput{{Data: pngData}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +250,7 @@ func TestFailedTaskAndRequestValidation(t *testing.T) {
 		t.Fatalf("invalid from status = %d", status)
 	}
 	client := desktopclient.NewClient(server.URL, "secret", httpClient)
-	taskID, err := client.Submit(context.Background(), "fail", "", nil)
+	taskID, err := client.Submit(context.Background(), "", "fail", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -414,7 +416,7 @@ func TestEventSubscriptionCancellationAndTaskCancelIdempotence(t *testing.T) {
 	server := httptest.NewServer(api.LocalHandler("secret"))
 	defer server.Close()
 	client := desktopclient.NewClient(server.URL, "secret", server.Client())
-	taskID, err := client.Submit(context.Background(), "wait", "", nil)
+	taskID, err := client.Submit(context.Background(), "", "wait", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -445,5 +447,123 @@ func TestEventSubscriptionCancellationAndTaskCancelIdempotence(t *testing.T) {
 	}
 	if !cancelled {
 		t.Fatal("task did not finish after cancellation")
+	}
+}
+
+func TestChatSubmissionUsesRequestIDAsTaskID(t *testing.T) {
+	var dispatched atomic.Int32
+	api := New(context.Background(), Options{
+		Token:  "secret",
+		Config: func() *config.Config { return &config.Config{} },
+		Dispatch: func(context.Context, string, dispatch.Options) dispatch.Result {
+			dispatched.Add(1)
+			return dispatch.Result{Text: "ok", Images: []string{}, Status: logs.StatusSuccess}
+		},
+	})
+	server := httptest.NewServer(api.LocalHandler("secret"))
+	defer server.Close()
+	httpClient := server.Client()
+	client := desktopclient.NewClient(server.URL, "secret", httpClient)
+
+	requestID := "11111111-1111-4111-8111-111111111111"
+	first, err := client.Submit(context.Background(), requestID, "hello", "", nil)
+	if err != nil || first != requestID {
+		t.Fatalf("first submit id=%q err=%v, want %q", first, err, requestID)
+	}
+	// The same request id and payload return the existing task without
+	// dispatching again.
+	again, err := client.Submit(context.Background(), requestID, "hello", "", nil)
+	if err != nil || again != requestID {
+		t.Fatalf("duplicate submit id=%q err=%v, want %q", again, err, requestID)
+	}
+	if err := client.Stream(context.Background(), first, func(desktopclient.StreamEvent) {}); err != nil {
+		t.Fatal(err)
+	}
+	if got := dispatched.Load(); got != 1 {
+		t.Fatalf("dispatch count = %d, want 1 for a deduplicated submission", got)
+	}
+
+	// Reusing the id with different content is a conflict.
+	_, err = client.Submit(context.Background(), requestID, "changed", "", nil)
+	var apiErr *desktopclient.APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusConflict {
+		t.Fatalf("conflicting submit error = %v, want HTTP 409", err)
+	}
+
+	// A malformed request id is rejected before dispatch.
+	if status, _ := request(t, httpClient, server.URL, "secret", http.MethodPost, "/v1/chat", `{"request_id":"not-a-uuid","message":"hi"}`); status != http.StatusBadRequest {
+		t.Fatalf("invalid request_id status = %d, want 400", status)
+	}
+
+	// A different id with the same payload is a new task.
+	otherID := "22222222-2222-4222-8222-222222222222"
+	other, err := client.Submit(context.Background(), otherID, "hello", "", nil)
+	if err != nil || other != otherID || other == first {
+		t.Fatalf("new request id submit id=%q err=%v", other, err)
+	}
+	if err := client.Stream(context.Background(), other, func(desktopclient.StreamEvent) {}); err != nil {
+		t.Fatal(err)
+	}
+	if got := dispatched.Load(); got != 2 {
+		t.Fatalf("dispatch count after second message = %d, want 2", got)
+	}
+}
+
+func TestEvictedRequestIDsRejectLateRetries(t *testing.T) {
+	api := New(context.Background(), Options{
+		Token:  "secret",
+		Config: func() *config.Config { return &config.Config{} },
+		Dispatch: func(context.Context, string, dispatch.Options) dispatch.Result {
+			return dispatch.Result{Text: "done", Images: []string{}, Status: logs.StatusSuccess}
+		},
+	})
+	for i := 0; i < 130; i++ {
+		if _, err := api.tasks.submit(SubmitInput{
+			RequestID:   fmt.Sprintf("req-%03d", i),
+			Fingerprint: "same",
+			Message:     "x",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		api.tasks.mu.Lock()
+		total := len(api.tasks.tasks)
+		done := 0
+		for _, task := range api.tasks.tasks {
+			task.mu.Lock()
+			if task.closed {
+				done++
+			}
+			task.mu.Unlock()
+		}
+		api.tasks.mu.Unlock()
+		if total > 0 && done == total {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("tasks did not finish before eviction")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if _, err := api.tasks.submit(SubmitInput{RequestID: "req-130", Fingerprint: "same", Message: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := api.tasks.submit(SubmitInput{RequestID: "req-000", Fingerprint: "same", Message: "x"}); !errors.Is(err, errRequestExpired) {
+		t.Fatalf("late retry of evicted request = %v, want errRequestExpired", err)
+	}
+	if _, err := api.tasks.submit(SubmitInput{RequestID: "req-000", Fingerprint: "other", Message: "y"}); !errors.Is(err, errRequestConflict) {
+		t.Fatalf("evicted request with other payload = %v, want errRequestConflict", err)
+	}
+	// Cover the bounded tombstone ring.
+	api.tasks.mu.Lock()
+	for i := 0; i < maxTombstones+5; i++ {
+		api.tasks.recordTombstoneLocked(fmt.Sprintf("tomb-%d", i), "fp")
+	}
+	size := len(api.tasks.tombstones)
+	api.tasks.mu.Unlock()
+	if size > maxTombstones {
+		t.Fatalf("tombstones grew to %d, want at most %d", size, maxTombstones)
 	}
 }

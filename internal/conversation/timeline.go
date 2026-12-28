@@ -27,6 +27,8 @@ type TimelineItem struct {
 	Project string   `json:"project,omitempty"`
 	TaskID  string   `json:"task_id,omitempty"`
 	Status  string   `json:"status,omitempty"`
+	// DurationMs is the backend task execution time, set on assistant replies when known.
+	DurationMs int64 `json:"duration_ms,omitempty"`
 }
 
 // TimelinePage is a chronological page (oldest first) plus an opaque cursor for older records.
@@ -95,15 +97,16 @@ func timelineItemsFromTurn(turn Turn, state *archiveState) []TimelineItem {
 	}
 	if turn.Assistant != "" || len(turn.AssistantImages) > 0 {
 		items = append(items, TimelineItem{
-			ID:        turn.ID + "#assistant",
-			CreatedAt: turn.TS + 1,
-			Role:      "assistant",
-			Text:      turn.Assistant,
-			Images:    append([]string(nil), turn.AssistantImages...),
-			Source:    source,
-			Project:   project,
-			TaskID:    turn.TaskID,
-			Status:    turn.Status,
+			ID:         turn.ID + "#assistant",
+			CreatedAt:  turn.TS + 1,
+			Role:       "assistant",
+			Text:       turn.Assistant,
+			Images:     append([]string(nil), turn.AssistantImages...),
+			Source:     source,
+			Project:    project,
+			TaskID:     turn.TaskID,
+			Status:     turn.Status,
+			DurationMs: turn.DurationMs,
 		})
 	}
 	return items

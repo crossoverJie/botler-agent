@@ -30,9 +30,12 @@ type chatMessage struct {
 	source    string
 	project   string
 	taskID    string
-	status    *ui.Signal[string]
-	text      *ui.Signal[string]
-	done      *ui.Signal[bool]
+	// durationMs is the backend task execution time of a reply, shown next
+	// to the assistant name once the task finishes.
+	durationMs *ui.Signal[int64]
+	status     *ui.Signal[string]
+	text       *ui.Signal[string]
+	done       *ui.Signal[bool]
 	// images are the DATA_ROOT-relative paths of the user's images from the
 	// timeline; bitmaps holds what the row shows: the local echo's attachments
 	// or the timeline images loaded from the backend.
@@ -46,18 +49,19 @@ type chatMessage struct {
 
 func newChatMessage(item desktopclient.TimelineItem) *chatMessage {
 	return &chatMessage{
-		id:        item.ID,
-		createdAt: item.CreatedAt,
-		role:      item.Role,
-		source:    item.Source,
-		project:   item.Project,
-		taskID:    item.TaskID,
-		status:    ui.NewSignal(item.Status),
-		text:      ui.NewSignal(item.Text),
-		done:      ui.NewSignal(true),
-		revealed:  ui.NewSignal(false),
-		images:    append([]string(nil), item.Images...),
-		bitmaps:   valueSignal([]chatImage{}),
+		id:         item.ID,
+		createdAt:  item.CreatedAt,
+		role:       item.Role,
+		source:     item.Source,
+		project:    item.Project,
+		taskID:     item.TaskID,
+		durationMs: valueSignal(item.DurationMs),
+		status:     ui.NewSignal(item.Status),
+		text:       ui.NewSignal(item.Text),
+		done:       ui.NewSignal(true),
+		revealed:   ui.NewSignal(false),
+		images:     append([]string(nil), item.Images...),
+		bitmaps:    valueSignal([]chatImage{}),
 	}
 }
 
@@ -102,6 +106,8 @@ type desktopApp struct {
 	connectSeq  int
 	connectStop context.CancelFunc
 	watchStop   context.CancelFunc
+	// reconnectActive guards the background reconnect loop of a remote client.
+	reconnectActive bool
 
 	conn           *ui.Signal[string]
 	connDetail     *ui.Signal[string]
@@ -114,21 +120,25 @@ type desktopApp struct {
 	paletteList    *ui.ListElement[paletteEntry, string]
 	paletteMRU     []string
 
-	messages         *ui.Signal[[]*chatMessage]
-	timelineCursor   *ui.Signal[string]
-	timelineHasMore  *ui.Signal[bool]
-	timelineLoading  *ui.Signal[bool]
-	draft            *ui.Signal[string]
-	composerFocused  *ui.Signal[bool]
-	attachments      *ui.Signal[[]chatAttachment]
-	sending          *ui.Signal[bool]
-	streaming        *ui.Signal[bool]
-	activeTaskID     *ui.Signal[string]
-	cancelRequested  *ui.Signal[bool]
-	chatError        *ui.Signal[string]
-	chatList         *ui.ListElement[*chatMessage, string]
-	pending          map[string]*chatMessage
-	scrollLatestOnce bool
+	messages        *ui.Signal[[]*chatMessage]
+	timelineCursor  *ui.Signal[string]
+	timelineHasMore *ui.Signal[bool]
+	timelineLoading *ui.Signal[bool]
+	draft           *ui.Signal[string]
+	composerFocused *ui.Signal[bool]
+	attachments     *ui.Signal[[]chatAttachment]
+	sending         *ui.Signal[bool]
+	// pendingRequestID is kept across a failed send so retrying the same
+	// text and attachments reuses the backend request id (idempotent).
+	pendingRequestID   string
+	pendingRequestHash string
+	streaming          *ui.Signal[bool]
+	activeTaskID       *ui.Signal[string]
+	cancelRequested    *ui.Signal[bool]
+	chatError          *ui.Signal[string]
+	chatList           *ui.ListElement[*chatMessage, string]
+	pending            map[string]*chatMessage
+	scrollLatestOnce   bool
 	// previewing shows previewImage in a lightbox dialog.
 	previewing   *ui.Signal[bool]
 	previewImage *ui.Signal[*chatImage]

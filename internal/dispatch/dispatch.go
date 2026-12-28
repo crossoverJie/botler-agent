@@ -152,6 +152,7 @@ func appendVisibleTurn(sessionKey, message string, result *runner.Result, status
 		TaskID:          result.Log.TaskID,
 		Source:          result.Log.Source,
 		Status:          string(status),
+		DurationMs:      result.Log.DurationMs,
 	}, config.C().ConversationContextTurns, result.ConversationEpoch)
 	if err != nil {
 		if !errors.Is(err, conversation.ErrEpochChanged) {

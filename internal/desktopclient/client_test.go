@@ -8,12 +8,14 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crossoverJie/botler-agent/internal/logs"
 )
 
 func TestClientCoversDesktopAPISurface(t *testing.T) {
 	var chatImages int
+	var chatRequestID string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer token" {
 			t.Errorf("%s %s missing bearer token", r.Method, r.URL.Path)
@@ -25,12 +27,14 @@ func TestClientCoversDesktopAPISurface(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/health":
 			_, _ = fmt.Fprint(w, `{"ok":true,"version":"1","provider":"p","model":"m"}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/timeline":
-			_, _ = fmt.Fprint(w, `{"items":[{"id":"1","created_at":10,"role":"user","text":"hi"}],"next_cursor":"next","has_more":true}`)
+			_, _ = fmt.Fprint(w, `{"items":[{"id":"1","created_at":10,"role":"assistant","text":"hi","duration_ms":1234}],"next_cursor":"next","has_more":true}`)
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/chat":
 			var body struct {
-				Images []map[string]string `json:"images"`
+				RequestID string              `json:"request_id"`
+				Images    []map[string]string `json:"images"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&body)
+			chatRequestID = body.RequestID
 			chatImages = len(body.Images)
 			_, _ = fmt.Fprint(w, `{"task_id":"t1"}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/tasks/t1":
@@ -92,12 +96,13 @@ func TestClientCoversDesktopAPISurface(t *testing.T) {
 	if _, err := client.Health(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if page, err := client.Timeline(ctx, "c", 5); err != nil || len(page.Items) != 1 || page.NextCursor != "next" {
+	if page, err := client.Timeline(ctx, "c", 5); err != nil || len(page.Items) != 1 || page.NextCursor != "next" ||
+		page.Items[0].DurationMs != 1234 {
 		t.Fatalf("timeline = %+v, err = %v", page, err)
 	}
-	id, err := client.Submit(ctx, "hello", "cook", []ImageInput{{Data: []byte{1}, MimeType: "image/png"}})
-	if err != nil || id != "t1" || chatImages != 1 {
-		t.Fatalf("submit id=%q images=%d err=%v", id, chatImages, err)
+	id, err := client.Submit(ctx, "req-1", "hello", "cook", []ImageInput{{Data: []byte{1}, MimeType: "image/png"}})
+	if err != nil || id != "t1" || chatImages != 1 || chatRequestID != "req-1" {
+		t.Fatalf("submit id=%q images=%d request_id=%q err=%v", id, chatImages, chatRequestID, err)
 	}
 	if task, err := client.Task(ctx, "t1"); err != nil || task.Text != "done" {
 		t.Fatalf("task = %+v, err = %v", task, err)
@@ -175,5 +180,22 @@ func TestClientCoversDesktopAPISurface(t *testing.T) {
 	}
 	if err := client.CancelWeChatPairing(ctx); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSubmitTimeoutScalesWithPayload(t *testing.T) {
+	if got := submitTimeout(0); got != submitBaseTimeout {
+		t.Fatalf("submitTimeout(0) = %v, want %v", got, submitBaseTimeout)
+	}
+	if got := submitTimeout(-1); got != submitBaseTimeout {
+		t.Fatalf("submitTimeout(-1) = %v, want %v", got, submitBaseTimeout)
+	}
+	small := submitTimeout(1024)
+	large := submitTimeout(12 << 20)
+	if small <= submitBaseTimeout || large <= small {
+		t.Fatalf("submitTimeout did not scale with payload: small=%v large=%v", small, large)
+	}
+	if large < 3*time.Minute {
+		t.Fatalf("submitTimeout for a 12MB body = %v, want at least 3m", large)
 	}
 }

@@ -96,6 +96,9 @@ func TestDispatchWriteTaskSucceeds(t *testing.T) {
 	if len(turns) != 1 || turns[0].User != "记一下" || turns[0].Assistant != "done ✅" {
 		t.Fatalf("unexpected conversation history: %+v", turns)
 	}
+	if turns[0].DurationMs != page.Logs[0].DurationMs {
+		t.Fatalf("turn duration = %d, want log duration %d", turns[0].DurationMs, page.Logs[0].DurationMs)
+	}
 }
 
 func TestDispatchForwardsStreamingText(t *testing.T) {
