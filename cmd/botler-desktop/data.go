@@ -63,12 +63,22 @@ func (a *desktopApp) prepareWebRules() {
 
 func (a *desktopApp) dataView() {
 	ui.Column().Key("page:data").Style(pageColumn, motionPage, pageEnter, pageExit).Children(func() {
-		ui.Show(func() bool { return a.activeProject.Get() != "" }, a.projectView, a.dataHomeView)
+		// The project library and each project are keyed pages of their own,
+		// so opening a project from the grid or the sidebar, switching
+		// between projects, and going back all use the same enter/exit
+		// motion as the main navigation pages.
+		ui.DynamicOn(func() string { return a.activeProject.Get() }, func(id string) {
+			if id == "" {
+				a.dataHomeView()
+				return
+			}
+			a.projectView(id)
+		})
 	})
 }
 
 func (a *desktopApp) dataHomeView() {
-	ui.Column().Style(pageColumn).Children(func() {
+	ui.Column().Key("data:home").Style(pageColumn, motionPage, pageEnter, pageExit).Children(func() {
 		pageHeader("Data", a.profile.BotlerHomeDir, func() {
 			iconTextButton(icons.refresh, "Reload projects", func() {
 				a.loadProjectsLocal()
@@ -107,10 +117,10 @@ func (a *desktopApp) dataHomeView() {
 	})
 }
 
-func (a *desktopApp) projectView() {
-	project, ok := a.projectByID(a.activeProject.Get())
+func (a *desktopApp) projectView(id string) {
+	project, ok := a.projectByID(id)
 	if !ok {
-		ui.Column().Style(pageColumn).Children(func() {
+		ui.Column().Key("data:project-missing:"+id).Style(pageColumn, motionPage, pageEnter, pageExit).Children(func() {
 			ui.Row().Style(pageHeaderStyle, s.NoShrink(true)).Children(func() {
 				iconTextButton(icons.chevronLeft, "Back to Data", func() { a.activeProject.Set("") })
 			})
@@ -122,7 +132,7 @@ func (a *desktopApp) projectView() {
 		})
 		return
 	}
-	ui.Column().Style(pageColumn).Children(func() {
+	ui.Column().Key("data:project:"+id).Style(pageColumn, motionPage, pageEnter, pageExit).Children(func() {
 		ui.Row().Style(pageHeaderStyle, s.NoShrink(true)).Children(func() {
 			iconTextButton(icons.chevronLeft, "Back to Data", func() { a.activeProject.Set("") })
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {

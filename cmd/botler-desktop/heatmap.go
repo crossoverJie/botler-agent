@@ -65,7 +65,8 @@ type heatWeek struct {
 }
 
 var (
-	sidebarHeatmapStyle = s.Of(s.Width(s.Fill), s.Gap(6), s.Padding(6, 16, 10, 16), s.NoShrink(true))
+	sidebarHeatmapStyle = s.Of(s.Width(s.Fill), s.Gap(6), s.Padding(8, 16, 6, 16), s.BorderWidth(1, 0, 0, 0),
+		s.BorderColor(tokens.Divider), s.NoShrink(true))
 	sidebarHeatmapHead  = s.Of(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6), s.NoShrink(true))
 	heatmapCaptionStyle = s.Of(rem(12), s.FontWeight(s.Semibold), s.TextColor(tokens.TextMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 
@@ -594,19 +595,27 @@ func yearlyHeatmapCellSizes(windowWidth float32) (cell, gap float32) {
 
 // heatmapCellView draws one cell with its hover tooltip and readout
 // callback; future days stay transparent so the current week's column
-// reads as unfinished.
-func heatmapCellView(cell heatCell, metric int, size float32, scale heatmapScale, hover func(heatCell, bool)) {
+// reads as unfinished. A selected cell wears an accent ring, and a cell
+// with onClick is a button the sidebar uses to pick a day.
+func heatmapCellView(cell heatCell, metric int, size float32, scale heatmapScale, hover func(heatCell, bool), selected bool, onClick func(heatCell)) {
 	el := ui.Box().Style(s.Width(size), s.Height(size), s.Radius(2), s.NoShrink(true))
 	if cell.Future {
 		el.Style(s.Background(s.Transparent)).AccessHidden(true)
 		return
 	}
 	el.Style(s.Background(heatmapColor(heatmapLevel(metric, cell.Tasks, cell.Tokens, scale))))
+	if selected {
+		el.Style(s.BorderWidth(1.5), s.BorderColor(tokens.Accent))
+	}
 	tip := heatmapCellTooltip(cell)
 	el.Label(tip).Tooltip(tip)
 	if hover != nil {
 		cell := cell
 		el.OnHover(func(in bool) { hover(cell, in) })
+	}
+	if onClick != nil {
+		cell := cell
+		el.Role(ui.RoleButton).Label(tip).Tooltip(tip).OnClick(func() { onClick(cell) })
 	}
 }
 
@@ -617,6 +626,10 @@ type heatmapGridOptions struct {
 	hover        func(heatCell, bool)
 	showMonths   bool
 	showWeekdays bool
+	// onSelect, when set, makes each past cell a button choosing its day;
+	// selected is the day key ("2006-01-02") that wears the accent ring.
+	onSelect func(heatCell)
+	selected string
 }
 
 func (o heatmapGridOptions) sizes() (cell, gap float32) {
@@ -678,7 +691,8 @@ func heatmapGridView(weeks []heatWeek, metric int, opts heatmapGridOptions, labe
 				for _, week := range weeks {
 					ui.Column().Style(s.Gap(cellGap), s.NoShrink(true)).Children(func() {
 						for _, cell := range week.Cells {
-							heatmapCellView(cell, metric, cellSize, opts.scale, opts.hover)
+							heatmapCellView(cell, metric, cellSize, opts.scale, opts.hover,
+								opts.selected != "" && !cell.Future && sidebarDayKey(cell.Date) == opts.selected, opts.onSelect)
 						}
 					})
 				}
@@ -737,7 +751,7 @@ func (a *desktopApp) sidebarHeatmapView() {
 			heatmapMetricToggle(a.heatmapMetric, "Recent activity metric", true)
 		})
 		ui.DynamicOn(func() string {
-			return fmt.Sprintf("%d\x00%d\x00%t", a.activityHeatmapRev.Get(), a.heatmapMetric.Get(), a.isOnline())
+			return fmt.Sprintf("%d\x00%d\x00%t\x00%s", a.activityHeatmapRev.Get(), a.heatmapMetric.Get(), a.isOnline(), a.sidebarDay.Get())
 		}, func(_ string) {
 			state := a.activityHeatmap.Peek()
 			metric := a.heatmapMetric.Peek()
@@ -760,11 +774,14 @@ func (a *desktopApp) sidebarHeatmapView() {
 			}
 			recent := lastHeatWeeks(state.Weeks, sidebarHeatmapWeeks)
 			sizes := sidebarHeatmapSizes()
+			selected, _ := sidebarSelectedDay(state.Weeks, a.sidebarDay.Peek())
 			ui.Column().Style(s.Gap(4), s.NoShrink(true)).Children(func() {
 				heatmapGridView(recent, metric, heatmapGridOptions{
 					cell: sizes.cell, gap: sizes.gap,
-					scale: buildHeatmapScale(state.Weeks),
-					hover: a.heatmapHoverHandler(heatmapGridSidebar),
+					scale:    buildHeatmapScale(state.Weeks),
+					hover:    a.heatmapHoverHandler(heatmapGridSidebar),
+					onSelect: a.selectSidebarDay,
+					selected: sidebarDayKey(selected.Date),
 				}, "Recent activity heatmap, last 16 weeks")
 				ui.Text(func() string {
 					if hover := a.heatmapHover.Get(); hover.Grid == heatmapGridSidebar && hover.Key != "" {

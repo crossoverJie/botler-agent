@@ -221,8 +221,11 @@ type desktopApp struct {
 	activityHeatmapRev *ui.Signal[int]
 	heatmapMetric      *ui.Signal[int]
 	heatmapHover       *ui.Signal[heatmapHover]
-	heatmapLoadSeq     int
-	heatmapCancel      context.CancelFunc
+	// sidebarDay is the day cell ("2006-01-02") chosen in the sidebar's
+	// recent activity grid or its Last 7 days bars; empty follows today.
+	sidebarDay     *ui.Signal[string]
+	heatmapLoadSeq int
+	heatmapCancel  context.CancelFunc
 	// activityDetail is the full log of the selected task, fetched on demand
 	// because the list only carries lightweight entries.
 	activityDetail        *ui.Signal[logs.TaskLog]
@@ -238,10 +241,13 @@ type desktopApp struct {
 
 	projects      *ui.Signal[[]homeProject]
 	activeProject *ui.Signal[string]
-	projectError  *ui.Signal[string]
-	webview       *mygo.WebView
-	webRules      *mygo.ContentRules
-	webServer     *httpServer
+	// sidebarProjectNav marks the navigation change a project shortcut
+	// makes, so the Data nav watcher does not clear the project it opened.
+	sidebarProjectNav bool
+	projectError      *ui.Signal[string]
+	webview           *mygo.WebView
+	webRules          *mygo.ContentRules
+	webServer         *httpServer
 
 	settingsCategory *ui.Signal[string]
 	settingsStatus   *ui.Signal[string]
@@ -392,6 +398,7 @@ func newDesktopApp(profile desktopclient.Profile) *desktopApp {
 		activityHeatmapRev:    signal(0),
 		heatmapMetric:         signal(heatmapMetricTasks),
 		heatmapHover:          valueSignal(heatmapHover{}),
+		sidebarDay:            signal(""),
 		activityDetail:        valueSignal(logs.TaskLog{}),
 		activityDetailRev:     signal(0),
 		activityDetailLoading: signal(false),

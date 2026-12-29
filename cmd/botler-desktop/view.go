@@ -41,6 +41,15 @@ func (a *desktopApp) view() {
 		if id == "chat" && !a.terminalOpen.Peek() && a.appFrontmost() {
 			a.markAllRead()
 		}
+		// Choosing Data itself shows the project library; shortcuts and
+		// View all reach a project through the same page.
+		if id == "data" {
+			if a.sidebarProjectNav {
+				a.sidebarProjectNav = false
+			} else {
+				a.activeProject.Set("")
+			}
+		}
 	})
 	ui.Box().Style(appRootStyle, backdropStyle()).Children(func() {
 		backdropGlow()
@@ -75,17 +84,24 @@ func (a *desktopApp) contentCardView() {
 
 func (a *desktopApp) sidebarView() {
 	ui.Column().Style(mainSidebarCardStyle, s.Radius(a.mainShellRadius)).Children(func() {
-		ui.Sidebar(a.nav, func() {
-			ui.SidebarSection("Conversation", nil, func() {
-				ui.SidebarItem("chat", icons.chat, pageTitle("chat"))
-				ui.SidebarItem("search", icons.search, pageTitle("search"))
+		ui.ScrollView().Style(sidebarScrollStyle).Children(func() {
+			ui.Column().Style(sidebarStackStyle).Children(func() {
+				ui.Sidebar(a.nav, func() {
+					ui.SidebarSection("Conversation", nil, func() {
+						ui.SidebarItem("chat", icons.chat, pageTitle("chat"))
+						ui.SidebarItem("search", icons.search, pageTitle("search"))
+					})
+					ui.SidebarSection("Workspace", nil, func() {
+						ui.SidebarItem("data", icons.grid, pageTitle("data"))
+						ui.SidebarItem("activity", icons.activity, pageTitle("activity"))
+					})
+				}).Label("Navigation").Style(sidebarNavStyle)
+				a.sidebarProjectsView()
+				ui.Box().Style(sidebarElasticStyle)
+				a.sidebarHeatmapView()
+				a.sidebarWeekView()
 			})
-			ui.SidebarSection("Workspace", nil, func() {
-				ui.SidebarItem("data", icons.grid, pageTitle("data"))
-				ui.SidebarItem("activity", icons.activity, pageTitle("activity"))
-			})
-		}).Label("Navigation").Style(sidebarListStyle)
-		a.sidebarHeatmapView()
+		})
 		ui.Column().Style(s.Padding(6, 8), s.NoShrink(true)).Children(func() {
 			ui.Box().Focusable().Role(ui.RoleButton).Label("Settings").Style(sidebarFooterItemStyle).
 				OnClick(a.openSettings).Children(func() {
