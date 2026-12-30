@@ -14,7 +14,7 @@ func TestValidateRemoteEndpoint(t *testing.T) {
 			t.Errorf("ValidateRemoteEndpoint(%q) = %v", valid, err)
 		}
 	}
-	for _, invalid := range []string{"", "http://botler-me:8901", "127.0.0.1:8901", "localhost:8901", "botler-me/path", "botler-me:bad"} {
+	for _, invalid := range []string{"", "http://botler-me:8901", "127.0.0.1:8901", "localhost:8901", "botler-me/path", "botler-me:bad", "botler-me:", "botler-me:99999999999999999999", "999.999.999.999:8901"} {
 		if err := ValidateRemoteEndpoint(invalid); err == nil {
 			t.Errorf("ValidateRemoteEndpoint(%q) accepted invalid endpoint", invalid)
 		}
@@ -158,7 +158,7 @@ func TestHelperEnvDoesNotPassEmptyDataRoot(t *testing.T) {
 
 func TestUtilityPathsAndAPIError(t *testing.T) {
 	t.Setenv("BOTLER_DESKTOP_CONFIG_DIR", t.TempDir())
-	if ClientNodeStateDir() == "" || RuntimePlatform() == "" {
+	if ClientNodeStateDir() == "" {
 		t.Fatal("desktop utility paths must not be empty")
 	}
 	if got := (&APIError{Status: 500}).Error(); got == "" {

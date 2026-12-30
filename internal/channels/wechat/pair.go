@@ -330,6 +330,43 @@ func DefaultPairing() *Pairing {
 // StartPairing starts (or replaces) the singleton pairing session.
 func StartPairing(ctx context.Context) (PairStart, error) { return DefaultPairing().Start(ctx) }
 
+// PairingStartOutcome is the user-facing outcome of starting a QR pairing
+// session: the pairing state and rendered QR data URL, or "error" with a
+// message.
+type PairingStartOutcome struct {
+	State   string
+	QRImage string
+	Error   string
+}
+
+// StartWithQR starts (or replaces) a pairing session and renders its QR code as
+// a PNG data URL for display. A start or QR-render failure is returned as an
+// error; pairing-state failures are reported in the outcome with State "error".
+func (p *Pairing) StartWithQR(ctx context.Context) (PairingStartOutcome, error) {
+	start, err := p.Start(ctx)
+	if err != nil {
+		return PairingStartOutcome{}, err
+	}
+	if start.State == PairError {
+		message := "pairing failed"
+		if session := p.Status(); session != nil && session.Error != "" {
+			message = session.Error
+		}
+		return PairingStartOutcome{State: string(PairError), Error: message}, nil
+	}
+	image, err := RenderPairQR(start.Content)
+	if err != nil {
+		return PairingStartOutcome{}, err
+	}
+	return PairingStartOutcome{State: string(start.State), QRImage: image}, nil
+}
+
+// StartPairingWithQR starts the singleton pairing session and renders its QR
+// code for the desktop API and WebUI.
+func StartPairingWithQR(ctx context.Context) (PairingStartOutcome, error) {
+	return DefaultPairing().StartWithQR(ctx)
+}
+
 // CancelPairing aborts the current pairing session (back to idle).
 func CancelPairing() { DefaultPairing().Cancel() }
 

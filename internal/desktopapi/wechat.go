@@ -19,22 +19,14 @@ type wechatPairingOutcome struct {
 var startWeChatPairing = defaultStartWeChatPairing
 
 func defaultStartWeChatPairing(ctx context.Context) (wechatPairingOutcome, error) {
-	start, err := wechat.StartPairing(ctx)
+	outcome, err := wechat.StartPairingWithQR(ctx)
 	if err != nil {
 		return wechatPairingOutcome{}, err
 	}
-	if start.State == wechat.PairError {
-		message := "pairing failed"
-		if session := wechat.GetPairSession(); session != nil && session.Error != "" {
-			message = session.Error
-		}
-		return wechatPairingOutcome{OK: false, State: "error", Error: message}, nil
+	if outcome.Error != "" {
+		return wechatPairingOutcome{OK: false, State: "error", Error: outcome.Error}, nil
 	}
-	image, err := wechat.RenderPairQR(start.Content)
-	if err != nil {
-		return wechatPairingOutcome{}, err
-	}
-	return wechatPairingOutcome{OK: true, State: string(start.State), QRImage: image}, nil
+	return wechatPairingOutcome{OK: true, State: outcome.State, QRImage: outcome.QRImage}, nil
 }
 
 func (s *Server) wechatRoutes() {

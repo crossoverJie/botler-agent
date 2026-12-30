@@ -808,10 +808,6 @@ func (a *desktopApp) backendActive() bool {
 	}
 }
 
-func saveProfileQuietly(profile desktopclient.Profile) error {
-	return desktopclient.SaveProfile(profile)
-}
-
 func (a *desktopApp) projectByID(id string) (homeProject, bool) {
 	for _, project := range a.projects.Peek() {
 		if project.ID == id {

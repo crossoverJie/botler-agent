@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
+	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/crossoverJie/botler-agent/internal/config"
 )
 
 // Desktop roles describe what this app is in the deployment:
@@ -272,28 +274,7 @@ func SaveProfile(profile Profile) error {
 		return err
 	}
 	raw = append(raw, '\n')
-	path := ProfilePath()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".config-*")
-	if err != nil {
-		return err
-	}
-	name := tmp.Name()
-	defer os.Remove(name)
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(raw); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(name, path)
+	return config.WriteFileAtomic(ProfilePath(), raw, 0o600)
 }
 
 // HelperEnv returns the environment for a locally managed backend helper.
@@ -380,6 +361,10 @@ func ValidateRemoteEndpoint(endpoint string) error {
 	return nil
 }
 
+// isIP reports whether value looks like a raw IPv4 or IPv6 address. It is a
+// rejection heuristic for ValidateRemoteEndpoint, not a parser: anything that
+// resembles an IP literal (including all-numeric dotted quads that fail strict
+// parsing) must be rejected so remote endpoints stay MagicDNS hostnames.
 func isIP(value string) bool {
 	if strings.Contains(value, ":") {
 		return true
@@ -401,17 +386,24 @@ func isIP(value string) bool {
 	return true
 }
 
+// splitHostPort splits a MagicDNS host[:port] endpoint, defaulting the port to
+// 8901 when omitted. The caller validates the resulting port range.
 func splitHostPort(value string) (string, int, error) {
 	host, rawPort, ok := strings.Cut(value, ":")
 	if !ok {
 		return value, 8901, nil
 	}
-	port := 0
+	if rawPort == "" {
+		return "", 0, os.ErrInvalid
+	}
 	for _, r := range rawPort {
 		if r < '0' || r > '9' {
 			return "", 0, os.ErrInvalid
 		}
-		port = port*10 + int(r-'0')
+	}
+	port, err := strconv.Atoi(rawPort)
+	if err != nil {
+		return "", 0, os.ErrInvalid
 	}
 	return host, port, nil
 }
@@ -420,6 +412,3 @@ func splitHostPort(value string) (string, int, error) {
 func ClientNodeStateDir() string {
 	return filepath.Join(DesktopConfigDir(), "tsnet-client")
 }
-
-// RuntimePlatform is kept for platform-specific UI defaults.
-func RuntimePlatform() string { return runtime.GOOS }

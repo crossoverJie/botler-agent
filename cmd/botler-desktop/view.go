@@ -169,16 +169,6 @@ func (a *desktopApp) modelLabel() string {
 // accessible label instead of repeating what the composer and status bar
 // already show.
 func (a *desktopApp) backendChipView() {
-	statusColor := func() s.Color {
-		switch a.conn.Get() {
-		case "App backend", "External backend":
-			return tokens.Success
-		case "Connecting":
-			return tokens.Warning
-		default:
-			return tokens.Danger
-		}
-	}
 	full := func() string {
 		text := a.backendStatusLabel()
 		if model := a.modelLabel(); model != "" {
@@ -202,7 +192,7 @@ func (a *desktopApp) backendChipView() {
 		Label(full).Tooltip(full)
 	trackSurface(chip, tokens.Track)
 	chip.Children(func() {
-		ui.Box().Style(statusDotStyle, s.Dynamic(func() s.Attr { return s.Background(statusColor()) }))
+		ui.Box().Style(statusDotStyle, s.Dynamic(func() s.Attr { return s.Background(a.backendStatusColor()) }))
 		ui.Text(a.backendStatusLabel).Style(rem(12), s.FontWeight(s.Medium), s.TextColor(tokens.Text), s.SingleLine(true), s.NoShrink(true))
 	})
 }

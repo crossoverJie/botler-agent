@@ -8,11 +8,11 @@ import (
 	"image/draw"
 	"image/png"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 
+	"github.com/crossoverJie/botler-agent/internal/config"
 	"github.com/crossoverJie/botler-agent/internal/desktopclient"
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -249,29 +249,7 @@ func squareAvatar(src image.Image, side int) *image.NRGBA {
 // writeAvatarImage atomically stores the processed avatar picture with
 // owner-only permissions.
 func writeAvatarImage(pngData []byte) error {
-	path := desktopclient.AvatarImagePath()
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".avatar-*")
-	if err != nil {
-		return err
-	}
-	name := tmp.Name()
-	defer os.Remove(name)
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(pngData); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(name, path)
+	return config.WriteFileAtomic(desktopclient.AvatarImagePath(), pngData, 0o600)
 }
 
 // removeAvatarImage deletes the stored uploaded picture, if any.

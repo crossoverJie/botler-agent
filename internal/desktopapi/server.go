@@ -67,10 +67,11 @@ func (s *Server) Handler() http.Handler { return gzipHandler(s.mux) }
 
 // gzipHandler compresses JSON API responses when the client accepts gzip. Over a
 // remote Tailscale link this cuts large activity log pages by several times; the
-// event stream and images are passed through untouched.
+// event stream, images and Data project files are passed through untouched
+// because they may be served with ranges and byte-exact Content-Length headers.
 func gzipHandler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodHead || r.URL.Path == "/v1/events" || r.URL.Path == "/v1/images" ||
+		if r.Method == http.MethodHead || gzipPassthroughPath(r.URL.Path) ||
 			!strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
 			next.ServeHTTP(w, r)
 			return
@@ -88,12 +89,32 @@ func gzipHandler(next http.Handler) http.Handler {
 	})
 }
 
+// gzipPassthroughPath reports whether path is served without gzip: the event
+// stream and images are not JSON, and Data project files use http.ServeContent
+// so compressing them would desync Content-Length and Range responses.
+func gzipPassthroughPath(path string) bool {
+	return path == "/v1/events" || path == "/v1/images" ||
+		path == "/v1/data/projects" || strings.HasPrefix(path, "/v1/data/projects/")
+}
+
 type gzipResponseWriter struct {
 	http.ResponseWriter
 	writer *gzip.Writer
 }
 
 func (g *gzipResponseWriter) Write(p []byte) (int, error) { return g.writer.Write(p) }
+
+// Flush forwards flushes to the gzip stream and then the underlying writer so
+// streamed responses are not buffered until the handler returns.
+func (g *gzipResponseWriter) Flush() {
+	_ = g.writer.Flush()
+	if flusher, ok := g.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+// Unwrap exposes the underlying writer to http.ResponseController callers.
+func (g *gzipResponseWriter) Unwrap() http.ResponseWriter { return g.ResponseWriter }
 
 // LocalHandler authenticates the loopback API with a per-process bearer token.
 func (s *Server) LocalHandler(token string) http.Handler {

@@ -94,6 +94,73 @@ func TestDataProjectsWithoutHomeDirIsBadRequest(t *testing.T) {
 	}
 }
 
+func TestDataProjectFilesBypassGzip(t *testing.T) {
+	cfg, server := newDataTestServer(t)
+	notes := filepath.Join(cfg.BotlerHomeDir, "notes")
+	if err := os.MkdirAll(notes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	content := strings.Repeat("console.log('hello');\n", 64)
+	if err := os.WriteFile(filepath.Join(notes, "app.js"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(map[string]any{
+		"projects": []map[string]string{{"id": "notes", "name": "Notes", "path": "notes/"}},
+	})
+	if err := os.WriteFile(filepath.Join(cfg.BotlerHomeDir, "projects.json"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	client := &http.Client{Transport: &http.Transport{DisableCompression: true}}
+	fetch := func(rangeHeader string) (*http.Response, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, server.URL+"/v1/data/projects/notes/app.js", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer secret")
+		req.Header.Set("Accept-Encoding", "gzip")
+		if rangeHeader != "" {
+			req.Header.Set("Range", rangeHeader)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp, body
+	}
+
+	resp, body := fetch("")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	if encoding := resp.Header.Get("Content-Encoding"); encoding != "" {
+		t.Fatalf("Content-Encoding = %q, want uncompressed data files", encoding)
+	}
+	if string(body) != content {
+		t.Fatalf("body length = %d, want %d", len(body), len(content))
+	}
+	if resp.ContentLength != int64(len(content)) {
+		t.Fatalf("Content-Length = %d, want %d", resp.ContentLength, len(content))
+	}
+
+	resp, body = fetch("bytes=0-9")
+	if resp.StatusCode != http.StatusPartialContent {
+		t.Fatalf("range status = %d, want 206", resp.StatusCode)
+	}
+	if encoding := resp.Header.Get("Content-Encoding"); encoding != "" {
+		t.Fatalf("range Content-Encoding = %q, want uncompressed", encoding)
+	}
+	if string(body) != content[:10] {
+		t.Fatalf("range body = %q, want %q", body, content[:10])
+	}
+}
+
 func TestDataProjectServesFilesInsideProject(t *testing.T) {
 	cfg, server := newDataTestServer(t)
 	notes := filepath.Join(cfg.BotlerHomeDir, "notes")

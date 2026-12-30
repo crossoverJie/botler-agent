@@ -2,6 +2,8 @@ package config
 
 import (
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -213,5 +215,36 @@ func TestLLMRetryConfigParsingAndFallbacks(t *testing.T) {
 	withEnv(t, map[string]string{"LLM_RETRY_NOTIFY": "off"})
 	if got := Load().RetryNotify; got != RetryNotifyOff {
 		t.Fatalf("LLM_RETRY_NOTIFY=off -> %q", got)
+	}
+}
+
+func TestWriteFileAtomicReplacesAndCleansTemp(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "nested", "file.json")
+	if err := WriteFileAtomic(path, []byte("one"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteFileAtomic(path, []byte("two"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil || string(raw) != "two" {
+		t.Fatalf("content = %q, err = %v", raw, err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Fatalf("perm = %o, want 600", perm)
+	}
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.Contains(entry.Name(), ".tmp.") {
+			t.Fatalf("leftover temp file %q", entry.Name())
+		}
 	}
 }

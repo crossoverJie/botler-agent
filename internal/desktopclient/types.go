@@ -1,8 +1,6 @@
 package desktopclient
 
 import (
-	"github.com/crossoverJie/botler-agent/internal/control"
-	"github.com/crossoverJie/botler-agent/internal/logs"
 	"github.com/crossoverJie/botler-agent/internal/scheduler"
 )
 
@@ -155,12 +153,6 @@ type PreviewResponse struct {
 	OK   bool   `json:"ok"`
 	Next *int64 `json:"next"`
 }
-
-// LogsResponse mirrors the task-log page.
-type LogsResponse = logs.LogPage
-
-// Backups is the list of config backups.
-type Backups = []control.BackupEntry
 
 // WeChatStatus is a compact WeChat backend state for native pages.
 type WeChatStatus struct {

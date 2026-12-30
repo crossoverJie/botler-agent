@@ -32,6 +32,35 @@ func makePoll(seq []ilink.QRStatusResponse) func(context.Context, string, string
 	}
 }
 
+func TestStartWithQR(t *testing.T) {
+	machine := NewPairing(PairDeps{
+		FetchQR: func(context.Context, string, string) (*ilink.QRCodeResponse, error) {
+			return &ilink.QRCodeResponse{QRCode: "q1", QRCodeImgContent: "https://example.com/pair"}, nil
+		},
+		Now: func() int64 { return 0 },
+	})
+	outcome, err := machine.StartWithQR(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcome.State != string(PairPending) || outcome.Error != "" {
+		t.Fatalf("StartWithQR = %+v", outcome)
+	}
+	if !strings.HasPrefix(outcome.QRImage, "data:image/png;base64,") {
+		t.Fatalf("QRImage = %.40q, want a PNG data URL", outcome.QRImage)
+	}
+
+	failing := NewPairing(PairDeps{
+		FetchQR: func(context.Context, string, string) (*ilink.QRCodeResponse, error) {
+			return nil, errors.New("offline")
+		},
+		Now: func() int64 { return 0 },
+	})
+	if _, err := failing.StartWithQR(context.Background()); err == nil || !strings.Contains(err.Error(), "offline") {
+		t.Fatalf("failing StartWithQR err = %v, want offline", err)
+	}
+}
+
 func TestPairingPendingScannedConfirmed(t *testing.T) {
 	var applied []AccountUpdate
 	machine := NewPairing(PairDeps{
