@@ -481,6 +481,24 @@ func settingsSections(a *desktopApp) []settingSection {
 			Title:    "Local paths",
 			Detail:   "These paths configure the local helper and local native tools.",
 			Rows: []settingRow{
+				{
+					ID: "data-source", Title: "Data source", Label: "Data source",
+					Kind:    settingSelect,
+					Signal:  a.sfDataHomeSource,
+					Options: []string{desktopclient.DataHomeBackend, desktopclient.DataHomeLocal},
+					OptionName: func(value string) string {
+						if value == desktopclient.DataHomeLocal {
+							return "This computer"
+						}
+						return "Backend"
+					},
+					HelpFn: func() string {
+						if a.sfDataHomeSource.Get() == desktopclient.DataHomeLocal {
+							return "Reads projects.json from BOTLER_HOME_DIR below on this computer."
+						}
+						return "Reads the connected backend's BOTLER_HOME_DIR. BOTLER_HOME_DIR below applies to This computer."
+					},
+				},
 				{ID: "data-root", Title: "DATA_ROOT", Label: "DATA_ROOT", Kind: settingText, Signal: a.sfDataRoot, Picker: settingPickDirectory, Placeholder: "/path/to/data"},
 				{ID: "config-dir", Title: "BOTLER_CONFIG_DIR", Label: "BOTLER_CONFIG_DIR", Kind: settingText, Signal: a.sfConfigDir, Picker: settingPickDirectory, Placeholder: "~/.botler-agent"},
 				{ID: "home-dir", Title: "BOTLER_HOME_DIR", Label: "BOTLER_HOME_DIR", Kind: settingText, Signal: a.sfHomeDir, Picker: settingPickDirectory, Placeholder: "~/botler-home"},

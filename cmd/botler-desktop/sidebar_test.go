@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crossoverJie/botler-agent/internal/desktopclient"
 	"github.com/crossoverJie/botler-agent/internal/logs"
 	"github.com/egoist/mygo/ui"
 )
@@ -184,6 +185,7 @@ func TestSidebarProjectsListCapsAtFourAndViewAllOpensData(t *testing.T) {
 
 func TestSidebarProjectShortcutOpensDataAndReportsMissingPage(t *testing.T) {
 	app := seededChatApp(t, 0)
+	app.sfDataHomeSource.Set(desktopclient.DataHomeLocal)
 	projects := sidebarTestProjects()
 	app.projects.Set(projects)
 	tester := ui.NewTester(app.view, 1180, 780)

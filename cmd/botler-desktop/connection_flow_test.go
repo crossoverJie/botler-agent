@@ -318,6 +318,7 @@ func TestConnectionProfileChanged(t *testing.T) {
 	unrelated.DisplayName = "Alice"
 	unrelated.WindowWidth = 999
 	unrelated.HiddenAgents = []string{"pi"}
+	unrelated.DataHomeSource = desktopclient.DataHomeLocal
 	if connectionProfileChanged(base, unrelated) {
 		t.Fatal("unrelated profile changes reported as connection-relevant")
 	}

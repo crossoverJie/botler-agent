@@ -245,9 +245,19 @@ type desktopApp struct {
 	// makes, so the Data nav watcher does not clear the project it opened.
 	sidebarProjectNav bool
 	projectError      *ui.Signal[string]
-	webview           *mygo.WebView
-	webRules          *mygo.ContentRules
-	webServer         *httpServer
+	// dataHomeDir is the home directory the backend reported for the Data
+	// page; dataLoading tracks an in-flight backend project load and
+	// dataLoadSeq rejects results of a superseded one.
+	dataLoading *ui.Signal[bool]
+	dataHomeDir *ui.Signal[string]
+	dataLoadSeq int
+	dataCancel  context.CancelFunc
+	// dataProxy serves backend project pages to the WebView over loopback.
+	dataProxy       *desktopclient.DataProxy
+	dataProxyClient *desktopclient.Client
+	webview         *mygo.WebView
+	webRules        *mygo.ContentRules
+	webServer       *httpServer
 
 	settingsCategory *ui.Signal[string]
 	settingsStatus   *ui.Signal[string]
@@ -280,6 +290,7 @@ type desktopApp struct {
 	sfDataRoot            *ui.Signal[string]
 	sfConfigDir           *ui.Signal[string]
 	sfHomeDir             *ui.Signal[string]
+	sfDataHomeSource      *ui.Signal[string]
 	sfOpenAtLogin         *ui.Signal[bool]
 	sfSystemPrompt        *ui.Signal[string]
 	// sfSystemPromptDefault is true when the backend had no system-prompt.md
@@ -305,6 +316,11 @@ type desktopApp struct {
 	agentScanning bool
 	// agentLauncher replaces opening the terminal tab in tests.
 	agentLauncher func(localAgent)
+	// agentDataRootPrompt warns a pure client that Run Agent will start
+	// without DATA_ROOT; pendingAgent is the launch waiting for the answer.
+	agentDataRootPrompt *ui.Signal[bool]
+	pendingAgent        localAgent
+	dataRootConfirmed   bool
 
 	terminalOpen    *ui.Signal[bool]
 	terminalExited  *ui.Signal[bool]
@@ -346,6 +362,7 @@ func syncShellRadius(win *mygo.Window, sig *ui.Signal[float32]) {
 }
 
 func newDesktopApp(profile desktopclient.Profile) *desktopApp {
+	profile.DataHomeSource = desktopclient.NormalizeDataHomeSource(profile.DataHomeSource)
 	ctx, cancel := context.WithCancel(context.Background())
 	app := &desktopApp{
 		rootCtx:               ctx,
@@ -416,6 +433,8 @@ func newDesktopApp(profile desktopclient.Profile) *desktopApp {
 		projects:              valueSignal([]homeProject{}),
 		activeProject:         signal(""),
 		projectError:          signal(""),
+		dataLoading:           signal(false),
+		dataHomeDir:           signal(""),
 		settingsCategory:      signal("backend"),
 		settingsStatus:        signal(""),
 		sfAppearance:          signal(normalizeAppearance(profile.Appearance)),
@@ -437,6 +456,7 @@ func newDesktopApp(profile desktopclient.Profile) *desktopApp {
 		sfDataRoot:            signal(profile.DataRoot),
 		sfConfigDir:           signal(profile.ConfigDir),
 		sfHomeDir:             signal(profile.BotlerHomeDir),
+		sfDataHomeSource:      signal(desktopclient.NormalizeDataHomeSource(profile.DataHomeSource)),
 		sfOpenAtLogin:         signal(profile.OpenAtLogin),
 		sfSystemPrompt:        signal(""),
 		sfSystemPromptDefault: signal(false),
@@ -450,6 +470,7 @@ func newDesktopApp(profile desktopclient.Profile) *desktopApp {
 		agentPaths:            valueSignal(map[string]string{}),
 		agentOff:              signal(false),
 		agentPicker:           signal(false),
+		agentDataRootPrompt:   signal(false),
 		terminalOpen:          signal(false),
 		terminalExited:        signal(false),
 		terminalTitle:         signal("Local Agent"),
@@ -472,7 +493,7 @@ func newDesktopApp(profile desktopclient.Profile) *desktopApp {
 func (a *desktopApp) bootstrap() {
 	a.detectAgentsAsync()
 	a.loadCachedTimeline()
-	a.loadProjectsLocal()
+	a.reloadDataProjects()
 	if a.profile.Role == desktopclient.RoleServerApp {
 		a.startBackend()
 		return
@@ -620,6 +641,7 @@ func (a *desktopApp) profileFromSignals() desktopclient.Profile {
 	profile.DataRoot = desktopclient.ExpandPath(a.sfDataRoot.Get())
 	profile.ConfigDir = desktopclient.ExpandPath(a.sfConfigDir.Get())
 	profile.BotlerHomeDir = desktopclient.ExpandPath(a.sfHomeDir.Get())
+	profile.DataHomeSource = desktopclient.NormalizeDataHomeSource(a.sfDataHomeSource.Get())
 	profile.HiddenAgents = a.hiddenAgentIDs()
 	profile.OpenAtLogin = a.sfOpenAtLogin.Get()
 	if profile.ConfigDir != "" {
@@ -704,7 +726,23 @@ func (a *desktopApp) saveProfile(applyConnectionChanges, announce bool) {
 			a.connect()
 		}
 	}
-	a.loadProjectsLocal()
+	sourceChanged := previous.DataHomeSource != profile.DataHomeSource
+	if sourceChanged {
+		a.closeDataProxy()
+		a.activeProject.Set("")
+	}
+	switch profile.DataHomeSource {
+	case desktopclient.DataHomeLocal:
+		if sourceChanged {
+			a.cancelDataLoad()
+			a.dataHomeDir.Set("")
+		}
+		a.loadProjectsLocal()
+	default:
+		if sourceChanged {
+			a.loadDataProjectsAsync()
+		}
+	}
 	if active := a.activeProject.Peek(); active != "" {
 		if _, ok := a.projectByID(active); !ok {
 			a.activeProject.Set("")

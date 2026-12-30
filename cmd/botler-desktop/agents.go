@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
 
+	"github.com/crossoverJie/botler-agent/internal/desktopclient"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -157,13 +159,32 @@ func (a *desktopApp) hiddenAgentIDs() []string {
 }
 
 // launchAgent opens agent in the terminal tab, through the test seam when
-// one is set.
+// one is set. A pure client without a usable DATA_ROOT is warned first.
 func (a *desktopApp) launchAgent(agent localAgent) {
+	if a.profile.Role == desktopclient.RoleClient && !a.dataRootConfirmed && a.dataRootUnavailable() {
+		a.pendingAgent = agent
+		a.agentDataRootPrompt.Set(true)
+		return
+	}
+	a.launchAgentNow(agent)
+}
+
+func (a *desktopApp) launchAgentNow(agent localAgent) {
 	if a.agentLauncher != nil {
 		a.agentLauncher(agent)
 		return
 	}
 	a.runLocalAgent(agent)
+}
+
+// dataRootUnavailable reports whether DATA_ROOT is empty or not a directory.
+func (a *desktopApp) dataRootUnavailable() bool {
+	dir := strings.TrimSpace(desktopclient.ExpandPath(a.profile.DataRoot))
+	if dir == "" {
+		return true
+	}
+	info, err := os.Stat(dir)
+	return err != nil || !info.IsDir()
 }
 
 // pickLocalAgent is the Run Agent action: one visible agent opens at once,
@@ -257,5 +278,38 @@ func (a *desktopApp) agentSettingsView() {
 				})
 			})
 		}
+	})
+}
+
+// dataRootPromptView warns a pure client that the local agent would start in
+// the home directory because DATA_ROOT is empty or missing.
+func (a *desktopApp) dataRootPromptView() {
+	ui.DialogBase(a.agentDataRootPrompt, func(backdrop, panel ui.Element) {
+		backdrop.Style(s.Background(tokens.Backdrop), s.Padding(24))
+		panel.Style(s.Width(400), s.Padding(18), s.Gap(10), s.Radius(12), s.BorderWidth(1),
+			s.BorderColor(tokens.PanelBorder), s.Shadow(shadowDialog), motionDialog, dialogEnter, dialogExit)
+		surface(panel, tokens.Sheet)
+		ui.Text("DATA_ROOT is not set").Style(rem(15), s.FontWeight(s.Semibold), s.TextColor(tokens.Text))
+		ui.Text(func() string {
+			if strings.TrimSpace(a.profile.DataRoot) == "" {
+				return "The local agent will start in your home directory without data projects. Set DATA_ROOT in Settings → Paths to work against your data."
+			}
+			return "DATA_ROOT points to a folder that does not exist (" + a.profile.DataRoot + "). The local agent will start in your home directory without data projects."
+		}).Style(settingRowDetailStyle)
+		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center), s.Justify(s.End)).Children(func() {
+			ui.Button("Continue anyway").OnClick(func() {
+				agent := a.pendingAgent
+				a.dataRootConfirmed = true
+				a.agentDataRootPrompt.Set(false)
+				a.launchAgentNow(agent)
+			})
+			ui.PrimaryButton("Open Settings").OnClick(func() {
+				a.agentDataRootPrompt.Set(false)
+				if a.win != nil {
+					a.openSettings()
+				}
+				a.settingsCategory.Set("paths")
+			})
+		})
 	})
 }

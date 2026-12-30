@@ -610,6 +610,9 @@ func (a *desktopApp) afterConnected() {
 	a.loadSystemPromptAsync()
 	a.loadBackupsAsync()
 	a.loadWechatAsync()
+	if a.dataSourceBackend() {
+		a.loadDataProjectsAsync()
+	}
 	if a.activeTaskID.Peek() != "" && !a.streaming.Peek() {
 		a.resumeActiveTask()
 	}
@@ -629,6 +632,14 @@ func (a *desktopApp) disconnect(detail string) {
 	a.bumpHeatmapRev()
 	a.activityLogsSummary = false
 	a.clearActivityDetail()
+	a.cancelDataLoad()
+	a.closeDataProxy()
+	if a.dataSourceBackend() {
+		a.projects.Set([]homeProject{})
+		a.dataHomeDir.Set("")
+		a.projectError.Set("")
+		a.activeProject.Set("")
+	}
 	a.client = nil
 	if a.remote != nil {
 		a.remote.Close()

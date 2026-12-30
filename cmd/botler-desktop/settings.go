@@ -332,6 +332,9 @@ func (a *desktopApp) settingsView() {
 	watchText(a.sfHomeDir.Get, func(v string) bool {
 		return desktopclient.ExpandPath(v) != a.profile.BotlerHomeDir
 	})
+	watchSelection(a.sfDataHomeSource.Get, func(v string) bool {
+		return desktopclient.NormalizeDataHomeSource(v) != a.profile.DataHomeSource
+	})
 
 	ui.Box().Style(appRootStyle, backdropStyle()).Children(func() {
 		backdropGlow()

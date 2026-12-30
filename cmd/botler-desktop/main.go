@@ -169,6 +169,8 @@ func (a *desktopApp) shutdown() {
 		cancel()
 	}
 	a.cancel()
+	a.cancelDataLoad()
+	a.closeDataProxy()
 	if a.terminal != nil && a.terminal.term != nil {
 		_ = a.terminal.term.Close()
 	}

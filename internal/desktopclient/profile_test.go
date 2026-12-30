@@ -241,3 +241,42 @@ func TestProfileIdentityRoundTrip(t *testing.T) {
 		t.Fatalf("unknown avatar kind normalized to %q/%q, err=%v", got.AvatarKind, got.AvatarPreset, err)
 	}
 }
+
+func TestDataHomeSourceDefaultsToBackend(t *testing.T) {
+	t.Setenv("BOTLER_DESKTOP_CONFIG_DIR", t.TempDir())
+	if got := DefaultProfile().DataHomeSource; got != DataHomeBackend {
+		t.Fatalf("DefaultProfile DataHomeSource = %q, want backend", got)
+	}
+	if err := os.WriteFile(ProfilePath(), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	profile, err := LoadProfile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if profile.DataHomeSource != DataHomeBackend {
+		t.Fatalf("empty config DataHomeSource = %q, want backend", profile.DataHomeSource)
+	}
+	profile.DataHomeSource = DataHomeLocal
+	if err := SaveProfile(profile); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := LoadProfile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.DataHomeSource != DataHomeLocal {
+		t.Fatalf("reloaded DataHomeSource = %q, want local", reloaded.DataHomeSource)
+	}
+	profile.DataHomeSource = "bogus"
+	if err := SaveProfile(profile); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err = LoadProfile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.DataHomeSource != DataHomeBackend {
+		t.Fatalf("invalid DataHomeSource = %q, want backend", reloaded.DataHomeSource)
+	}
+}

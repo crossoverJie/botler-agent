@@ -18,6 +18,21 @@ const (
 	RoleClient      = "client"
 )
 
+// Data home sources for the desktop Data page: the connected backend's
+// BOTLER_HOME_DIR, or this computer's local BOTLER_HOME_DIR.
+const (
+	DataHomeBackend = "backend"
+	DataHomeLocal   = "local"
+)
+
+// NormalizeDataHomeSource maps unknown sources to the default backend.
+func NormalizeDataHomeSource(value string) string {
+	if strings.TrimSpace(value) == DataHomeLocal {
+		return DataHomeLocal
+	}
+	return DataHomeBackend
+}
+
 // AvatarKind selects which picture the desktop app shows as the user's
 // avatar: a bundled icon preset ("preset") or an uploaded picture
 // ("image"). Empty is the default channel glyph.
@@ -56,6 +71,9 @@ type Profile struct {
 	DataRoot           string `json:"data_root"`
 	ConfigDir          string `json:"config_dir"`
 	BotlerHomeDir      string `json:"botler_home_dir"`
+	// DataHomeSource picks where the Data page reads its projects.json:
+	// "backend" (default) or "local".
+	DataHomeSource string `json:"data_home_source,omitempty"`
 	// HiddenAgents are the built-in local agents the user hid from the Run
 	// Agent chooser. Empty shows every installed agent.
 	HiddenAgents     []string `json:"hidden_agents,omitempty"`
@@ -147,6 +165,7 @@ func DefaultProfile() Profile {
 		DataRoot:        strings.TrimSpace(os.Getenv("DATA_ROOT")),
 		ConfigDir:       configDir,
 		BotlerHomeDir:   home,
+		DataHomeSource:  DataHomeBackend,
 		WindowWidth:     1180,
 		WindowHeight:    780,
 	}
@@ -203,6 +222,7 @@ func completeProfile(profile, defaults Profile) Profile {
 	if profile.BotlerHomeDir == "" {
 		profile.BotlerHomeDir = defaults.BotlerHomeDir
 	}
+	profile.DataHomeSource = NormalizeDataHomeSource(profile.DataHomeSource)
 	if profile.WindowWidth <= 0 {
 		profile.WindowWidth = defaults.WindowWidth
 	}

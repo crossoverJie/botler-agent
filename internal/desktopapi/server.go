@@ -128,6 +128,7 @@ func (s *Server) routes() {
 	s.scheduleRoutes()
 	s.settingsRoutes()
 	s.wechatRoutes()
+	s.dataRoutes()
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {

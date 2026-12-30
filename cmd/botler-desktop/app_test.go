@@ -22,7 +22,7 @@ func TestMainWindowRendersAllNativePages(t *testing.T) {
 	}
 	checks := map[string]string{
 		"search":   "Keyword and date range only",
-		"data":     "No botler-home projects found",
+		"data":     "Loading data projects…",
 		"activity": "Connect to a backend to inspect task activity.",
 	}
 	for page, want := range checks {

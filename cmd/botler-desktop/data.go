@@ -79,41 +79,75 @@ func (a *desktopApp) dataView() {
 
 func (a *desktopApp) dataHomeView() {
 	ui.Column().Key("data:home").Style(pageColumn, motionPage, pageEnter, pageExit).Children(func() {
-		pageHeader("Data", a.profile.BotlerHomeDir, func() {
-			iconTextButton(icons.refresh, "Reload projects", func() {
+		pageHeader("Data", func() string { return a.dataPageSubtitle() }, func() {
+			iconButton(icons.refresh, "Reload projects", func() {
+				if a.dataSourceBackend() {
+					a.loadDataProjectsAsync()
+					return
+				}
 				a.loadProjectsLocal()
 				if a.projectError.Peek() == "" {
 					a.showToastSuccess("Projects reloaded")
 				}
+			}).Disabled(func() bool {
+				return a.dataLoading.Get() || (a.dataSourceBackend() && !a.isOnline())
 			})
 		})
-		ui.Show(func() bool { return a.projectError.Get() != "" }, func() {
-			banner(a.projectError, "", nil)
+		ui.Show(func() bool { return a.dataWaiting() }, func() {
+			ui.ProgressBar(float32(-1)).Label("Data projects loading progress").
+				Style(s.Width(s.Fill), s.Height(2), s.Radius(0), s.NoShrink(true), s.TextColor(tokens.Accent))
+		})
+		ui.Show(func() bool { return a.projectError.Get() != "" && !a.dataWaiting() }, func() {
+			ui.Row().Style(bannerStyle).Children(func() {
+				ui.Icon(icons.alert).Style(s.Width(15), s.Height(15), s.TextColor(tokens.Warning), s.NoShrink(true))
+				ui.Text(a.projectError).Style(smallMutedStyle, s.Grow(1), s.MinWidth(0))
+				ui.Button("Retry").OnClick(a.reloadDataProjects).Disabled(func() bool {
+					return a.dataSourceBackend() && (!a.isOnline() || a.dataLoading.Get())
+				})
+				iconButtonSized(icons.close, "Dismiss data error", func() { a.projectError.Set("") }, iconBtnSm, iconGlyphSm)
+			})
 		})
 		ui.Box().Style(pageBody).Children(func() {
-			ui.Show(func() bool { return len(a.projects.Get()) == 0 }, func() {
-				emptyStateView(icons.folder, "No botler-home projects found",
-					"Set BOTLER_HOME_DIR in Settings or create projects.json in the local botler-home directory.", "", nil)
+			ui.Show(func() bool { return a.dataWaiting() }, func() {
+				ui.Column().Style(pageBody).Children(dataLoadingState)
 			}, func() {
-				ui.GridView(a.projects, func(item homeProject) string { return item.ID }, func(item homeProject, _ ui.ListRow) {
-					lane := projectLane(item.ID)
-					ui.Column().Style(dataCardStyle).Children(func() {
-						ui.Box().Style(dataIconWrap, s.Background(lane.face)).Children(func() {
-							if item.Icon != "" {
-								ui.Text(item.Icon).Style(rem(20))
-							} else {
-								ui.Icon(icons.grid).Style(s.Width(20), s.Height(20), s.TextColor(lane.text))
+				ui.Show(func() bool { return len(a.projects.Get()) == 0 }, func() {
+					emptyStateView(icons.folder, "No botler-home projects found", func() string {
+						if a.dataSourceBackend() {
+							return "Create projects.json in the backend's BOTLER_HOME_DIR."
+						}
+						return "Set BOTLER_HOME_DIR in Settings or create projects.json in the local botler-home directory."
+					}, "", nil)
+				}, func() {
+					ui.GridView(a.projects, func(item homeProject) string { return item.ID }, func(item homeProject, _ ui.ListRow) {
+						lane := projectLane(item.ID)
+						ui.Column().Style(dataCardStyle).Children(func() {
+							ui.Box().Style(dataIconWrap, s.Background(lane.face)).Children(func() {
+								if item.Icon != "" {
+									ui.Text(item.Icon).Style(rem(20))
+								} else {
+									ui.Icon(icons.grid).Style(s.Width(20), s.Height(20), s.TextColor(lane.text))
+								}
+							})
+							ui.Text(item.Name).Style(rem(15), s.FontWeight(s.Semibold), s.SingleLine(true))
+							ui.Text(item.Desc).Style(smallMutedStyle, s.MaxLines(2))
+							if item.URL != "" {
+								ui.Text("Opens in browser").Style(smallFaintStyle)
 							}
 						})
-						ui.Text(item.Name).Style(rem(15), s.FontWeight(s.Semibold), s.SingleLine(true))
-						ui.Text(item.Desc).Style(smallMutedStyle, s.MaxLines(2))
-						if item.URL != "" {
-							ui.Text("Opens in browser").Style(smallFaintStyle)
-						}
-					})
-				}).CellSize(240, 138).OnActivate(a.openProject).Style(dataGridStyle).Label("Data projects")
+					}).CellSize(240, 138).OnActivate(a.openProject).Style(dataGridStyle).Label("Data projects")
+				})
 			})
 		})
+	})
+}
+
+// dataLoadingState is the centered spinner shown while the backend project
+// library loads (or while the page waits for the backend connection).
+func dataLoadingState() {
+	ui.Column().Style(emptyStateStyle).Children(func() {
+		ui.Spinner().Label("Loading data projects").Style(s.Width(28), s.Height(28), s.TextColor(tokens.Accent))
+		ui.Text("Loading data projects…").Style(rem(15), s.FontWeight(s.Semibold), s.TextColor(tokens.Text))
 	})
 }
 
@@ -169,6 +203,23 @@ func (a *desktopApp) openProject(project homeProject) {
 		_ = mygo.Shell.OpenExternal(project.URL)
 		return
 	}
+	if a.dataSourceBackend() {
+		target, err := a.openProjectURL(project)
+		if err != nil {
+			a.projectError.Set("Cannot open project: " + err.Error())
+			return
+		}
+		if err := a.ensureWebView(); err != nil {
+			a.projectError.Set("Cannot create WebView: " + err.Error())
+			return
+		}
+		a.projectError.Set("")
+		a.activeProject.Set(project.ID)
+		if err := a.webview.Page().LoadURL(target); err != nil {
+			a.projectError.Set("WebView navigation failed: " + err.Error())
+		}
+		return
+	}
 	index := filepath.Join(a.profile.BotlerHomeDir, filepath.FromSlash(project.Path), "index.html")
 	if _, err := os.Stat(index); err != nil {
 		a.projectError.Set("Project page not found: " + index)
@@ -188,6 +239,15 @@ func (a *desktopApp) openProject(project homeProject) {
 func (a *desktopApp) openProjectExternally(project homeProject) {
 	if project.URL != "" {
 		_ = mygo.Shell.OpenExternal(project.URL)
+		return
+	}
+	if a.dataSourceBackend() {
+		target, err := a.openProjectURL(project)
+		if err != nil {
+			a.projectError.Set("Cannot open project: " + err.Error())
+			return
+		}
+		_ = mygo.Shell.OpenExternal(target)
 		return
 	}
 	index := filepath.Join(a.profile.BotlerHomeDir, filepath.FromSlash(project.Path), "index.html")

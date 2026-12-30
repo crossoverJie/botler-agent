@@ -180,3 +180,21 @@ type PairStart struct {
 	QRImage string `json:"qrImage"`
 	Error   string `json:"error"`
 }
+
+// DataProject is one entry of the backend's botler-home projects.json.
+type DataProject struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Icon  string `json:"icon,omitempty"`
+	Desc  string `json:"desc,omitempty"`
+	Color string `json:"color,omitempty"`
+	BG    string `json:"bg,omitempty"`
+	Path  string `json:"path,omitempty"`
+	URL   string `json:"url,omitempty"`
+}
+
+// DataProjects is the backend Data project library.
+type DataProjects struct {
+	HomeDir  string        `json:"home_dir"`
+	Projects []DataProject `json:"projects"`
+}

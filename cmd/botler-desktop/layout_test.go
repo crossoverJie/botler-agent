@@ -209,7 +209,7 @@ func TestSidebarNavigationAndCommandPalette(t *testing.T) {
 	if got := app.nav.Peek(); got != "data" {
 		t.Fatalf("nav after Down in sidebar = %q, want data", got)
 	}
-	if !tester.HasText("No botler-home projects found") {
+	if !tester.HasText("Loading data projects…") {
 		t.Fatalf("data page did not render after keyboard navigation: %v", tester.Texts())
 	}
 
@@ -288,7 +288,7 @@ func TestPagesFitMinimumWindow(t *testing.T) {
 	}{
 		{"chat", "Message Botler"},
 		{"search", "Keyword and date range only"},
-		{"data", "No botler-home projects found"},
+		{"data", "Loading data projects…"},
 		{"activity", "Connect to a backend to inspect task activity."},
 	}
 	for _, check := range checks {

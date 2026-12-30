@@ -556,3 +556,10 @@ func (c *Client) WeChatPairStatus(ctx context.Context) (map[string]any, error) {
 func (c *Client) CancelWeChatPairing(ctx context.Context) error {
 	return c.doJSON(ctx, http.MethodPost, "/v1/wechat/pair/cancel", nil, nil, nil)
 }
+
+// DataProjects lists the projects under the backend's BOTLER_HOME_DIR.
+func (c *Client) DataProjects(ctx context.Context) (DataProjects, error) {
+	var out DataProjects
+	err := c.doJSON(ctx, http.MethodGet, "/v1/data/projects", nil, nil, &out)
+	return out, err
+}

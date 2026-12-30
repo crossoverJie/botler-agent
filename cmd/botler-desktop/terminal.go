@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/crossoverJie/botler-agent/internal/desktopclient"
 	"github.com/egoist/mygo/plugins/terminal"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -77,6 +78,20 @@ func (a *desktopApp) runLocalAgent(agent localAgent) {
 	}()
 }
 
+// localAgentEnv returns the DATA_ROOT and BOTLER_CONFIG_DIR overrides passed
+// to the local agent. Empty values are omitted rather than set to "", so an
+// unset path does not shadow a value inherited from the login shell.
+func localAgentEnv(profile desktopclient.Profile) []string {
+	env := make([]string, 0, 2)
+	if root := strings.TrimSpace(profile.DataRoot); root != "" {
+		env = append(env, "DATA_ROOT="+root)
+	}
+	if cfg := strings.TrimSpace(profile.ConfigDir); cfg != "" {
+		env = append(env, "BOTLER_CONFIG_DIR="+cfg)
+	}
+	return env
+}
+
 func (a *desktopApp) startLocalAgent() {
 	agent := a.terminalAgent
 	command := agent.Bin
@@ -90,10 +105,7 @@ func (a *desktopApp) startLocalAgent() {
 		}
 	}
 	launch := agentLaunchCommand(defaultShell(), command)
-	env := []string{
-		"DATA_ROOT=" + a.profile.DataRoot,
-		"BOTLER_CONFIG_DIR=" + a.profile.ConfigDir,
-	}
+	env := localAgentEnv(a.profile)
 	term, err := terminal.New(terminal.Options{
 		Command: launch,
 		Dir:     dir,
