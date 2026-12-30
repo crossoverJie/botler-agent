@@ -14,6 +14,7 @@ type iconSet struct {
 	chevronDown  *ui.SVG
 	refresh      *ui.SVG
 	plus         *ui.SVG
+	zap          *ui.SVG
 	send         *ui.SVG
 	stop         *ui.SVG
 	paperclip    *ui.SVG
@@ -51,6 +52,7 @@ var icons = iconSet{
 	chevronDown:  lucideIcon(`<path d="m6 9 6 6 6-6"/>`),
 	refresh:      lucideIcon(`<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>`),
 	plus:         lucideIcon(`<path d="M5 12h14"/><path d="M12 5v14"/>`),
+	zap:          lucideIcon(`<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>`),
 	send:         lucideIcon(`<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>`),
 	stop:         lucideIcon(`<rect width="12" height="12" x="6" y="6" rx="2" fill="currentColor" stroke="none"/>`),
 	paperclip:    lucideIcon(`<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>`),

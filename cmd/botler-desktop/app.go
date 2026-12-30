@@ -142,8 +142,20 @@ type desktopApp struct {
 	timelineLoading *ui.Signal[bool]
 	draft           *ui.Signal[string]
 	composerFocused *ui.Signal[bool]
-	attachments     *ui.Signal[[]chatAttachment]
-	sending         *ui.Signal[bool]
+	// composerInput is the chat text area, focused after a quick message
+	// fills it.
+	composerInput *ui.TextAreaElement
+	attachments   *ui.Signal[[]chatAttachment]
+	sending       *ui.Signal[bool]
+	// quickMessages are the desktop's saved chat phrases; quickManagerOpen
+	// shows the dialog that edits them, with the add/edit form in the
+	// quickForm* signals.
+	quickMessages    *ui.Signal[[]quickMessage]
+	quickManagerOpen *ui.Signal[bool]
+	quickFormID      *ui.Signal[string]
+	quickFormLabel   *ui.Signal[string]
+	quickFormText    *ui.Signal[string]
+	quickFormError   *ui.Signal[string]
 	// pendingRequestID is kept across a failed send so retrying the same
 	// text and attachments reuses the backend request id (idempotent).
 	pendingRequestID   string
@@ -398,6 +410,12 @@ func newDesktopApp(profile desktopclient.Profile) *desktopApp {
 		composerFocused:       signal(false),
 		attachments:           valueSignal([]chatAttachment{}),
 		sending:               signal(false),
+		quickMessages:         valueSignal(loadQuickMessages(desktopclient.QuickMessagesPath())),
+		quickManagerOpen:      signal(false),
+		quickFormID:           signal(""),
+		quickFormLabel:        signal(""),
+		quickFormText:         signal(""),
+		quickFormError:        signal(""),
 		streaming:             signal(false),
 		activeTaskID:          signal(""),
 		cancelRequested:       signal(false),

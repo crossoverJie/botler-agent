@@ -346,6 +346,7 @@ func (a *desktopApp) composerView() {
 					})
 				})
 			})
+			a.quickMessagesBarView()
 			area := ui.TextArea(a.draft).
 				Lines(1, 6).
 				Placeholder("Message Botler").
@@ -361,16 +362,16 @@ func (a *desktopApp) composerView() {
 					return false
 				}).
 				OnSubmit(a.sendChat)
+			a.composerInput = area
 			area.Label("Message Botler")
 			area.OnFocus(func(focused bool) { a.composerFocused.Set(focused) })
 			area.Style(composerInputStyle)
 			area.OnPaste(a.onComposerPaste)
 			area.FocusRing(false)
-			area.Disabled(func() bool { return !a.isOnline() || a.streaming.Get() || a.sending.Get() })
+			area.Disabled(a.quickMessagesDisabled)
 			ui.Row().Style(composerToolbarStyle).Children(func() {
-				iconButton(icons.paperclip, "Attach images", a.pickImages).Disabled(func() bool {
-					return !a.isOnline() || a.streaming.Get() || a.sending.Get()
-				})
+				iconButton(icons.paperclip, "Attach images", a.pickImages).Disabled(a.quickMessagesDisabled)
+				iconButton(icons.zap, "Quick messages", a.openQuickManager)
 				ui.Show(func() bool { return a.modelLabel() != "" }, func() {
 					chip(a.modelLabel)
 				})
