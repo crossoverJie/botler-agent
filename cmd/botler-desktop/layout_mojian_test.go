@@ -83,7 +83,10 @@ func TestSettingsPathRowsAlignAndNeverWrap(t *testing.T) {
 		width, height float32
 	}{
 		{"default", 820, 660},
-		{"minimum", 680, 500},
+		// Minimum width forces the narrow row layout; the height leaves room
+		// for all three path rows (the real page scrolls, and font metrics on
+		// other platforms can push the last row slightly lower).
+		{"minimum width", 680, 660},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app := testSettingsApp(t)

@@ -160,9 +160,9 @@ func appendVisibleTurn(sessionKey, message string, result *runner.Result, status
 			if result.Log.StartedAt > 0 {
 				turn.TS = result.Log.StartedAt
 			}
-			if result.Log.DurationMs > 0 {
-				turn.DurationMs = result.Log.DurationMs
-			}
+			// The task log owns the execution duration; copying it even when it
+			// is 0 keeps the turn in sync instead of adding dispatch-level jitter.
+			turn.DurationMs = result.Log.DurationMs
 			turn.Project = result.Log.Project
 			turn.Projects = result.Log.Projects
 			if result.Log.TaskID != "" {
