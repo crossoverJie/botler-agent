@@ -48,7 +48,9 @@ jobs:
       - name: test (race)
         run: go test -race ./...
       - name: build (static)
-        run: CGO_ENABLED=0 go build -trimpath ./cmd/botler
+        run: |
+          CGO_ENABLED=0 go build -trimpath ./cmd/botler
+          CGO_ENABLED=0 go build -trimpath -o /tmp/botler-desktop ./cmd/botler-desktop
 
   coverage:
     # Coverage must be measured with -coverpkg: without it a package only counts the statements its

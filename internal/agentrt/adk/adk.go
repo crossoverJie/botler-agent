@@ -231,12 +231,18 @@ func systemInstruction(text string) *genai.Content {
 	return &genai.Content{Role: string(genai.RoleUser), Parts: []*genai.Part{genai.NewPartFromText(text)}}
 }
 
-// Complete performs one model call through adk-go.
+// Complete performs one model call and returns the aggregated assistant message.
+func (r *Runtime) Complete(ctx context.Context, req agentrt.Request) (*agentrt.Message, error) {
+	return r.CompleteStream(ctx, req, nil)
+}
+
+// CompleteStream performs one model call through adk-go.
 //
 // It always streams: the Anthropic SDK rejects a non-streaming request whose max_tokens could
 // take longer than ten minutes, so streaming is the only shape that works for both providers.
-// The stream is aggregated back into one assistant message (text / thinking / tool calls).
-func (r *Runtime) Complete(ctx context.Context, req agentrt.Request) (*agentrt.Message, error) {
+// The stream is aggregated into one assistant message while visible text chunks are forwarded to
+// onDelta when supplied.
+func (r *Runtime) CompleteStream(ctx context.Context, req agentrt.Request, onDelta agentrt.DeltaFunc) (*agentrt.Message, error) {
 	cfg := &genai.GenerateContentConfig{
 		SystemInstruction: systemInstruction(req.System),
 		Tools:             BuildTools(req.Tools),
@@ -260,6 +266,7 @@ func (r *Runtime) Complete(ctx context.Context, req agentrt.Request) (*agentrt.M
 		finish      genai.FinishReason
 		errMessage  string
 		sawResponse bool
+		sentPartial bool
 	)
 	for resp, err := range r.llm.GenerateContent(ctx, llmReq, true) {
 		if err != nil {
@@ -313,6 +320,10 @@ func (r *Runtime) Complete(ctx context.Context, req agentrt.Request) (*agentrt.M
 				continue
 			}
 			text.WriteString(p.Text)
+			if resp.Partial && onDelta != nil {
+				onDelta(p.Text)
+				sentPartial = true
+			}
 		}
 	}
 	if !sawResponse {
@@ -320,6 +331,9 @@ func (r *Runtime) Complete(ctx context.Context, req agentrt.Request) (*agentrt.M
 	}
 	if errMessage != "" {
 		return nil, &agentrt.StreamError{Model: r.modelName, Message: errMessage}
+	}
+	if onDelta != nil && !sentPartial && text.Len() > 0 {
+		onDelta(text.String())
 	}
 
 	out := &agentrt.Message{Role: agentrt.RoleAssistant}

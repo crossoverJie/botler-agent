@@ -37,7 +37,10 @@ LABEL org.opencontainers.image.title="botler-agent" \
 # Same defaults as v1 (ports must not change).
 ENV BOTLER_CONFIG_DIR=/config DATA_ROOT=/data WEBUI_HOST=0.0.0.0 \
     WEBUI_ENABLED=1 WEBUI_PORT=8900 \
-    SCHEDULER_ENABLED=1 MONITOR_ENABLED=1 MONITOR_PORT=8899
+    SCHEDULER_ENABLED=1 MONITOR_ENABLED=1 MONITOR_PORT=8899 \
+    DESKTOP_API_ENABLED=1 DESKTOP_API_HOST=0.0.0.0 \
+    DESKTOP_API_PORT=8901 DESKTOP_API_ADVERTISE_PORT=8901
+EXPOSE 8901
 VOLUME ["/config", "/data"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD wget -qO- http://127.0.0.1:8899/healthz >/dev/null 2>&1 || exit 1

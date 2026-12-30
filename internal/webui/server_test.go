@@ -555,6 +555,40 @@ func TestWireRuntimeServesRealScheduler(t *testing.T) {
 	}
 }
 
+func TestWireRuntimeReadOnlyHelpers(t *testing.T) {
+	testEnv(t)
+	resetBackends()
+	wireOnce = sync.Once{}
+	WireRuntime()
+
+	if !IsConfigFileName("schedules.json") || IsConfigFileName("../.env") {
+		t.Fatalf("IsConfigFileName mismatch for known/unknown names")
+	}
+	schedules, ok := schedulesBackend()
+	if !ok {
+		t.Fatal("scheduler backend not wired")
+	}
+	if got := schedules.Overview(); got == nil {
+		t.Fatal("overview returned nil")
+	}
+	if got := schedules.HistoryIndex(); got == nil {
+		t.Fatal("history index returned nil")
+	}
+	if got := schedules.Runs("missing", RunQuery{Limit: 5}); got == nil {
+		t.Fatal("runs returned nil")
+	}
+	if got := schedules.Stats("missing"); got == nil {
+		t.Fatal("stats returned nil")
+	}
+	wechat, ok := wechatBackend()
+	if !ok {
+		t.Fatal("wechat backend not wired")
+	}
+	if got := wechat.Status(); got == nil {
+		t.Fatal("wechat status returned nil")
+	}
+}
+
 // The pairing session polls in the background, so it must receive a context that survives the HTTP
 // request. Regression guard: with r.Context() the poll loop died instantly and the UI waited forever.
 func TestPairingContextOutlivesRequest(t *testing.T) {

@@ -155,3 +155,28 @@ type Request struct {
 type Runtime interface {
 	Complete(ctx context.Context, req Request) (*Message, error)
 }
+
+// DeltaFunc receives one visible assistant-text delta. Hidden thinking and tool output are never
+// passed through this callback.
+type DeltaFunc func(delta string)
+
+// StreamingRuntime is implemented by providers that can expose assistant text while a model call
+// is still arriving. Complete remains available and may call CompleteStream with a nil callback.
+type StreamingRuntime interface {
+	CompleteStream(ctx context.Context, req Request, onDelta DeltaFunc) (*Message, error)
+}
+
+// CompleteStream calls the streaming path when the runtime supports it. Non-streaming runtimes
+// remain valid and publish their final text once, which preserves the same event contract.
+func CompleteStream(ctx context.Context, rt Runtime, req Request, onDelta DeltaFunc) (*Message, error) {
+	if streaming, ok := rt.(StreamingRuntime); ok {
+		return streaming.CompleteStream(ctx, req, onDelta)
+	}
+	msg, err := rt.Complete(ctx, req)
+	if err == nil && onDelta != nil && msg != nil {
+		if text := msg.Text(); text != "" {
+			onDelta(text)
+		}
+	}
+	return msg, err
+}

@@ -28,6 +28,8 @@ type RunInput struct {
 	UserText     string
 	Images       []InboundImage
 	Tools        []Tool
+	// OnTextDelta receives visible assistant text as model calls stream. It is optional.
+	OnTextDelta DeltaFunc
 }
 
 // RunResult is the outcome of a task execution.
@@ -84,8 +86,11 @@ func (l *Loop) Run(ctx context.Context, in RunInput) (*RunResult, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		reply, err := l.Runtime.Complete(ctx, Request{System: in.SystemPrompt, Messages: messages, Tools: toolDefs})
+		reply, err := CompleteStream(ctx, l.Runtime, Request{System: in.SystemPrompt, Messages: messages, Tools: toolDefs}, in.OnTextDelta)
 		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			// Provider-level failure: v1 turns this into an error assistant message.
 			reply = &Message{
 				Role:         RoleAssistant,

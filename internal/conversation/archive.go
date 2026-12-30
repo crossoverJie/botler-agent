@@ -60,6 +60,7 @@ type SeqRange = deletion.SeqRange
 
 type archiveState struct {
 	SchemaVersion  int        `json:"schema_version"`
+	Source         string     `json:"source,omitempty"`
 	Epoch          uint64     `json:"epoch"`
 	CommittedSeq   uint64     `json:"committed_seq"`
 	CurrentSegment string     `json:"current_segment,omitempty"`
@@ -428,8 +429,18 @@ func ensureArchiveLocked(sessionKey, dir string, now time.Time) (*archiveState, 
 	if err != nil {
 		return nil, err
 	}
+	created := !ok
 	if !ok {
 		state = newArchiveState()
+	}
+	sourceSet := false
+	if state.Source == "" {
+		if source, _, ok := strings.Cut(strings.TrimSpace(sessionKey), ":"); ok && source != "" {
+			state.Source = source
+			sourceSet = true
+		}
+	}
+	if created || sourceSet {
 		if err := saveArchiveState(dir, state); err != nil {
 			return nil, err
 		}

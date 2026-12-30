@@ -125,13 +125,13 @@ func Readable(acc Access, ns Namespace, cfg *config.Config) bool {
 		if ch == "scheduler" {
 			return false
 		}
-		if ch != "telegram" && ch != "wechat" && ch != "cli" {
+		if ch != "telegram" && ch != "wechat" && ch != "desktop" && ch != "cli" {
 			return false
 		}
 		expected, err := Resolve(acc, ScopeGlobal, nil, cfg)
 		return err == nil && ns.Owner != "" && ns.Owner == expected.Owner
 	case ScopePersonal:
-		if ch != "telegram" && ch != "wechat" && ch != "cli" {
+		if ch != "telegram" && ch != "wechat" && ch != "desktop" && ch != "cli" {
 			return false
 		}
 		subject := strings.TrimSpace(acc.Identity.PrincipalID)

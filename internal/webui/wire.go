@@ -177,20 +177,9 @@ func wechatStatusFromDisk() any {
 
 // startPairing starts a pairing session and renders the QR data URL for the UI.
 func startPairing(ctx context.Context) PairStartResult {
-	start, err := wechat.StartPairing(ctx)
+	outcome, err := wechat.StartPairingWithQR(ctx)
 	if err != nil {
 		return PairStartResult{State: "error", Error: err.Error()}
 	}
-	if start.State == wechat.PairError {
-		msg := "pairing failed"
-		if session := wechat.GetPairSession(); session != nil && session.Error != "" {
-			msg = session.Error
-		}
-		return PairStartResult{State: "error", Error: msg}
-	}
-	image, err := wechat.RenderPairQR(start.Content)
-	if err != nil {
-		return PairStartResult{State: "error", Error: err.Error()}
-	}
-	return PairStartResult{State: string(start.State), QRImage: image}
+	return PairStartResult{State: outcome.State, QRImage: outcome.QRImage, Error: outcome.Error}
 }

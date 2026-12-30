@@ -12,7 +12,7 @@ import (
 // Identity is the sender / conversation identity propagated from channels to dispatch, runner,
 // tools and the memory subsystem.
 type Identity struct {
-	// Channel is telegram / wechat / cli / scheduler.
+	// Channel is telegram / wechat / desktop / cli / scheduler.
 	Channel string
 	// ConversationID is the chat id (Telegram chat id / WeChat peer id).
 	ConversationID string
@@ -39,7 +39,7 @@ func safeComponent(s string) string {
 func (i Identity) SessionKey() string {
 	ch := strings.ToLower(strings.TrimSpace(i.Channel))
 	switch ch {
-	case "telegram", "wechat":
+	case "telegram", "wechat", "desktop":
 		if strings.TrimSpace(i.ConversationID) == "" {
 			return ""
 		}
@@ -57,7 +57,7 @@ func (i Identity) IsComplete() bool {
 		return strings.TrimSpace(i.PrincipalID) != ""
 	case "scheduler":
 		return true
-	case "telegram", "wechat":
+	case "telegram", "wechat", "desktop":
 		return strings.TrimSpace(i.PrincipalID) != "" && strings.TrimSpace(i.ConversationID) != ""
 	}
 	return false

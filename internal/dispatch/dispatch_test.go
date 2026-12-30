@@ -96,6 +96,50 @@ func TestDispatchWriteTaskSucceeds(t *testing.T) {
 	if len(turns) != 1 || turns[0].User != "记一下" || turns[0].Assistant != "done ✅" {
 		t.Fatalf("unexpected conversation history: %+v", turns)
 	}
+	if turns[0].DurationMs != page.Logs[0].DurationMs {
+		t.Fatalf("turn duration = %d, want log duration %d", turns[0].DurationMs, page.Logs[0].DurationMs)
+	}
+}
+
+func TestDispatchForwardsStreamingText(t *testing.T) {
+	setup(t, 20)
+	runner.SetRuntimeForTest(&fake.Runtime{Steps: []fake.Step{{Text: "streamed reply"}}})
+	var deltas []string
+	res := Dispatch(context.Background(), "run the task", Options{
+		ID:      "desktop:delta:1",
+		Source:  "desktop",
+		OnDelta: func(delta string) { deltas = append(deltas, delta) },
+	})
+	if res.Status != logs.StatusSuccess {
+		t.Fatalf("status = %q, text = %q", res.Status, res.Text)
+	}
+	if got := strings.Join(deltas, ""); got != "streamed reply" {
+		t.Fatalf("deltas = %q, want streamed reply", got)
+	}
+}
+
+func TestDispatchCancelsTaskWaitingInQueue(t *testing.T) {
+	setup(t, 20)
+	if !acquire(context.Background()) {
+		t.Fatal("could not hold the dispatch chain")
+	}
+	defer release()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan Result, 1)
+	go func() {
+		done <- Dispatch(ctx, "waiting", Options{ID: "desktop:cancel:queued", Source: "desktop"})
+	}()
+	time.Sleep(30 * time.Millisecond)
+	cancel()
+	select {
+	case res := <-done:
+		if res.Status != logs.StatusCancelled {
+			t.Fatalf("status = %q, want cancelled", res.Status)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("queued cancellation did not return")
+	}
 }
 
 func TestDispatchDeduplicatesWithinWindow(t *testing.T) {
@@ -252,14 +296,78 @@ func TestDispatchGreetingShortCircuit(t *testing.T) {
 	}
 }
 
+// panicRuntime panics on every call so the dispatcher's panic recovery turns it into an error
+// outcome with no runner Result (the same shape as a failed runtime resolution).
+type panicRuntime struct{}
+
+func (panicRuntime) Complete(context.Context, agentrt.Request) (*agentrt.Message, error) {
+	panic("model exploded")
+}
+
+func TestDispatchFailedTurnsAreRecordedWithStatus(t *testing.T) {
+	setup(t, 20)
+	runner.SetRuntimeForTest(panicRuntime{})
+	res := Dispatch(context.Background(), "查询", Options{
+		Source: "telegram", SessionKey: conversation.IMSessionKey, ProjectHint: "cook",
+	})
+	if res.Status != logs.StatusError {
+		t.Fatalf("unexpected status %q", res.Status)
+	}
+	turns := conversation.LoadRecentTurns(conversation.IMSessionKey, 5)
+	if len(turns) != 1 {
+		t.Fatalf("failed turn must be recorded, got %+v", turns)
+	}
+	if turns[0].Status != string(logs.StatusError) || turns[0].User != "查询" {
+		t.Fatalf("recorded failed turn = %+v", turns[0])
+	}
+	if !strings.Contains(turns[0].Assistant, "model exploded") {
+		t.Fatalf("failed turn must keep the error text, got %q", turns[0].Assistant)
+	}
+}
+
+func TestDispatchCancelledTurnIsRecordedWithStatus(t *testing.T) {
+	setup(t, 20)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	res := Dispatch(ctx, "查询", Options{Source: "telegram", SessionKey: conversation.IMSessionKey})
+	if res.Status != logs.StatusCancelled {
+		t.Fatalf("unexpected status %q", res.Status)
+	}
+	turns := conversation.LoadRecentTurns(conversation.IMSessionKey, 5)
+	if len(turns) != 1 {
+		t.Fatalf("cancelled turn must be recorded, got %+v", turns)
+	}
+	if turns[0].Status != string(logs.StatusCancelled) || turns[0].User != "查询" {
+		t.Fatalf("recorded cancelled turn = %+v", turns[0])
+	}
+}
+
 func TestDispatchProviderError(t *testing.T) {
 	setup(t, 20)
 	runner.SetRuntimeForTest(&fake.Runtime{Steps: []fake.Step{
 		{StopReason: agentrt.StopError, ErrorMessage: "boom: connection refused"},
 	}})
-	res := Dispatch(context.Background(), "记一下", Options{Source: "telegram"})
+	res := Dispatch(context.Background(), "记一下", Options{Source: "telegram", SessionKey: conversation.IMSessionKey})
 	if !strings.Contains(res.Text, "⚠️ Task did not complete successfully: boom: connection refused") {
 		t.Fatalf("unexpected text %q", res.Text)
+	}
+	if res.Status != logs.StatusError {
+		t.Fatalf("status = %q, want error", res.Status)
+	}
+	turns := conversation.LoadRecentTurns(conversation.IMSessionKey, 5)
+	if len(turns) != 1 || turns[0].Status != string(logs.StatusError) {
+		t.Fatalf("provider failure turn = %+v, want recorded with error status", turns)
+	}
+}
+
+func TestDispatchProviderAbortIsMarkedError(t *testing.T) {
+	setup(t, 20)
+	runner.SetRuntimeForTest(&fake.Runtime{Steps: []fake.Step{
+		{StopReason: agentrt.StopAborted, ErrorMessage: "aborted by upstream"},
+	}})
+	res := Dispatch(context.Background(), "记一下", Options{Source: "telegram"})
+	if res.Status != logs.StatusError {
+		t.Fatalf("status = %q, want error", res.Status)
 	}
 }
 

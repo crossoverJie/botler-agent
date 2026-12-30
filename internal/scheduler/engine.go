@@ -369,7 +369,8 @@ func (e *Engine) fire(ctx context.Context, s Schedule, attempt int) {
 			warnf("[scheduler] entry %q panicked: %v", s.ID, r)
 		}
 	}()
-	id := fmt.Sprintf("schedule:%s:%d", s.ID, time.Now().UnixMilli())
+	startedAt := time.Now().UnixMilli()
+	id := fmt.Sprintf("schedule:%s:%d", s.ID, startedAt)
 	var res FireResult
 	var ok bool
 	if s.Script != "" {
@@ -430,6 +431,7 @@ func (e *Engine) fire(ctx context.Context, s Schedule, attempt int) {
 			warnf("%s push failed: %s", s.ID, r.Error)
 		}
 	}
+	recordTimelineTurn(s, res, text, id, startedAt)
 	e.markFired(s.ID, time.Now().UnixMilli())
 	infof("%s -> %s", s.ID, res.Status)
 }

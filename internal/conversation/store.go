@@ -27,16 +27,25 @@ const LegacyFileName = "legacy-im.json"
 
 // Turn is one user-visible exchange.
 type Turn struct {
-	TS            int64    `json:"ts"`
-	Project       *string  `json:"project"`
-	Projects      []string `json:"projects"`
-	User          string   `json:"user"`
-	Assistant     string   `json:"assistant"`
-	ID            string   `json:"id,omitempty"`
-	Seq           uint64   `json:"seq,omitempty"`
-	Epoch         uint64   `json:"epoch,omitempty"`
-	UserOriginal  int      `json:"user_original_chars,omitempty"`
-	ReplyOriginal int      `json:"assistant_original_chars,omitempty"`
+	TS       int64    `json:"ts"`
+	Project  *string  `json:"project"`
+	Projects []string `json:"projects"`
+	User     string   `json:"user"`
+	// UserImages are the DATA_ROOT-relative paths of images the user sent with this turn.
+	UserImages []string `json:"user_images,omitempty"`
+	Assistant  string   `json:"assistant"`
+	// AssistantImages are the images the assistant's reply referenced (DATA_ROOT paths or https URLs).
+	AssistantImages []string `json:"assistant_images,omitempty"`
+	TaskID          string   `json:"task_id,omitempty"`
+	Source          string   `json:"source,omitempty"`
+	Status          string   `json:"status,omitempty"`
+	// DurationMs is the backend task execution time of this turn, when known.
+	DurationMs    int64  `json:"duration_ms,omitempty"`
+	ID            string `json:"id,omitempty"`
+	Seq           uint64 `json:"seq,omitempty"`
+	Epoch         uint64 `json:"epoch,omitempty"`
+	UserOriginal  int    `json:"user_original_chars,omitempty"`
+	ReplyOriginal int    `json:"assistant_original_chars,omitempty"`
 }
 
 var sessionKeyRe = regexp.MustCompile(`^[a-zA-Z0-9_:-]+$`)
@@ -81,7 +90,9 @@ func normalizeTurn(t Turn) (Turn, bool) {
 	}
 	user := truncate(t.User, config.C().ConversationTurnMaxChars)
 	assistant := truncate(t.Assistant, config.C().ConversationTurnMaxChars)
-	if user == "" && assistant == "" {
+	images := normalizeTurnImages(t.UserImages)
+	assistantImages := normalizeTurnImages(t.AssistantImages)
+	if user == "" && assistant == "" && len(images) == 0 && len(assistantImages) == 0 {
 		return Turn{}, false
 	}
 	projects := t.Projects
@@ -92,10 +103,32 @@ func normalizeTurn(t Turn) (Turn, bool) {
 		projects = []string{}
 	}
 	return Turn{
-		TS: t.TS, Project: t.Project, Projects: projects, User: user, Assistant: assistant,
-		ID: t.ID, Seq: t.Seq, Epoch: t.Epoch,
+		TS: t.TS, Project: t.Project, Projects: projects, User: user, UserImages: images,
+		Assistant: assistant, AssistantImages: assistantImages, TaskID: t.TaskID, Source: t.Source, Status: t.Status,
+		DurationMs: t.DurationMs, ID: t.ID, Seq: t.Seq, Epoch: t.Epoch,
 		UserOriginal: userOriginal, ReplyOriginal: assistantOriginal,
 	}, true
+}
+
+const maxTurnImages = 8
+
+// normalizeTurnImages trims, de-duplicates and bounds the image paths a turn carries.
+func normalizeTurnImages(images []string) []string {
+	if len(images) == 0 {
+		return nil
+	}
+	var out []string
+	for _, value := range images {
+		value = strings.TrimSpace(value)
+		if value == "" || len([]rune(value)) > 1024 {
+			continue
+		}
+		out = appendUniqueString(out, value)
+		if len(out) >= maxTurnImages {
+			break
+		}
+	}
+	return out
 }
 
 type fileShape struct {
@@ -212,7 +245,15 @@ func FormatRecentTurns(turns []Turn, opts FormatOptions) string {
 		if opts.IncludeProject && label != "" {
 			project = "（项目：" + label + "）"
 		}
-		rendered[i] = project + "用户：" + turn.User + "\nBot：" + turn.Assistant
+		user := turn.User
+		if user == "" && len(turn.UserImages) > 0 {
+			user = "[图片]"
+		}
+		assistant := turn.Assistant
+		if assistant == "" && len(turn.AssistantImages) > 0 {
+			assistant = "[图片]"
+		}
+		rendered[i] = project + "用户：" + user + "\nBot：" + assistant
 	}
 	var kept []string
 	used := 0
@@ -235,16 +276,25 @@ func FormatRecentTurns(turns []Turn, opts FormatOptions) string {
 }
 
 // RecordableStatuses are the statuses that qualify for being appended to IM history.
-func recordable(status string) bool {
-	return status == "success" || status == "auto-fixed" || status == "unknown-project"
+// AbnormalStatus reports whether a final task status is an abnormal outcome the timeline must
+// mark: the task failed, its data validation failed, or it was cancelled. Such turns are still
+// archived so the timeline can show what went wrong instead of hiding the exchange.
+func AbnormalStatus(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "failed", "error", "validation-failed", "cancelled":
+		return true
+	}
+	return false
 }
 
-// ShouldRecordTurn reports whether a completed execution should be appended to IM history.
+// ShouldRecordTurn reports whether a completed execution should be appended to the session's
+// history and timeline. Every final status is recorded (success, auto-fixed, unrouted, error,
+// validation-failed, cancelled); the UI distinguishes abnormal outcomes from the turn's status.
 func ShouldRecordTurn(phase, status, sessionKey string, recordableTurn bool) bool {
 	if !recordableTurn || phase != "execute" || sessionKey == "" {
 		return false
 	}
-	return recordable(status)
+	return true
 }
 
 // RecentTurnLoadContext mirrors v1's shouldLoadRecentTurns inputs.

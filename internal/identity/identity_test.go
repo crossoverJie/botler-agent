@@ -14,6 +14,10 @@ func TestSessionKeyIsolation(t *testing.T) {
 	if got := wx.SessionKey(); got != "wechat:dm:wxid_a" {
 		t.Fatalf("wechat dm key = %q", got)
 	}
+	desktop := Identity{Channel: "desktop", ConversationID: "main", PrincipalID: "owner"}
+	if got := desktop.SessionKey(); got != "desktop:dm:main" {
+		t.Fatalf("desktop dm key = %q", got)
+	}
 	if got := (Identity{Channel: "cli", PrincipalID: "local"}).SessionKey(); got != "" {
 		t.Fatalf("cli must not have an IM session key, got %q", got)
 	}
@@ -48,5 +52,8 @@ func TestIsComplete(t *testing.T) {
 	}
 	if !(Identity{Channel: "cli", PrincipalID: "local"}).IsComplete() {
 		t.Fatal("cli identity should be complete")
+	}
+	if !(Identity{Channel: "desktop", ConversationID: "main", PrincipalID: "owner"}).IsComplete() {
+		t.Fatal("desktop identity should be complete")
 	}
 }
