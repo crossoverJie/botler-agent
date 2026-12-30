@@ -36,7 +36,7 @@ func newDataBackendServer(t *testing.T) *httptest.Server {
 		switch r.URL.Path {
 		case "/v1/data/projects":
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = fmt.Fprint(w, `{"home_dir":"/srv/botler-home","projects":[{"id":"notes","name":"Notes","desc":"Personal notes","path":"notes/"}]}`)
+			_, _ = fmt.Fprint(w, `{"home_dir":"/srv/botler-home","has_projects_file":true,"projects":[{"id":"notes","name":"Notes","desc":"Personal notes","path":"notes/"}]}`)
 		case "/v1/data/projects/notes/index.html":
 			w.Header().Set("Content-Type", "text/html")
 			_, _ = fmt.Fprint(w, "<h1>Remote notes</h1>")
@@ -55,7 +55,7 @@ func TestDataPageBackendLoadsProjects(t *testing.T) {
 		if r.URL.Path == "/v1/data/projects" {
 			<-release
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = fmt.Fprint(w, `{"home_dir":"/srv/botler-home","projects":[{"id":"notes","name":"Notes","desc":"Personal notes","path":"notes/"}]}`)
+			_, _ = fmt.Fprint(w, `{"home_dir":"/srv/botler-home","has_projects_file":true,"projects":[{"id":"notes","name":"Notes","desc":"Personal notes","path":"notes/"}]}`)
 			return
 		}
 		http.NotFound(w, r)
@@ -321,5 +321,107 @@ func TestLocalAgentEnvOmitsEmptyValues(t *testing.T) {
 	got := localAgentEnv(profile)
 	if len(got) != 2 || got[0] != "DATA_ROOT=/data" || got[1] != "BOTLER_CONFIG_DIR=/cfg" {
 		t.Fatalf("env = %v", got)
+	}
+}
+
+func TestDataPageBackendMissingProjectsFileShowsBackendPath(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/data/projects" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"home_dir":"/srv/botler-home","has_projects_file":false,"projects":[]}`)
+	}))
+	t.Cleanup(server.Close)
+	app := newDesktopApp(desktopclient.DefaultProfile())
+	t.Cleanup(app.cancel)
+	app.client = desktopclient.NewClient(server.URL, "token", server.Client())
+	app.conn.Set("External backend")
+	app.loadDataProjectsAsync()
+	pollUntil(t, "backend library", func() bool { return !app.dataLoading.Peek() })
+	app.nav.Set("data")
+	tester := ui.NewTester(app.view, 1180, 780)
+	tester.Frame()
+	if !tester.HasText("No projects.json in the backend's BOTLER_HOME_DIR (/srv/botler-home). Create projects.json there, or set BOTLER_HOME_DIR on the backend.") {
+		t.Fatalf("missing projects.json message missing: %v", tester.Texts())
+	}
+	if !tester.HasText("Backend · /srv/botler-home") {
+		t.Fatalf("data page subtitle missing backend path: %v", tester.Texts())
+	}
+}
+
+func TestDataPageBackendErrorShowsErrorInsteadOfEmptyState(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = fmt.Fprint(w, `{"error":"not found"}`)
+	}))
+	t.Cleanup(server.Close)
+	app := newDesktopApp(desktopclient.DefaultProfile())
+	t.Cleanup(app.cancel)
+	app.client = desktopclient.NewClient(server.URL, "token", server.Client())
+	app.conn.Set("External backend")
+	app.loadDataProjectsAsync()
+	pollUntil(t, "backend error", func() bool { return !app.dataLoading.Peek() && app.projectError.Peek() != "" })
+	app.nav.Set("data")
+	tester := ui.NewTester(app.view, 1180, 780)
+	tester.Frame()
+	if !tester.HasText("Data projects could not be loaded") {
+		t.Fatalf("error state missing: %v", tester.Texts())
+	}
+	if tester.HasText("No projects.json in the backend's BOTLER_HOME_DIR") || tester.HasText("No botler-home projects found") {
+		t.Fatalf("error state still shows empty-library prompt: %v", tester.Texts())
+	}
+}
+
+func TestSettingsPathsExplainsRoleSpecificBackendEnv(t *testing.T) {
+	for _, tc := range []struct {
+		role string
+		want string
+	}{
+		{desktopclient.RoleServerLocal, "The Docker/CLI backend does not read these settings."},
+		{desktopclient.RoleClient, "The remote backend uses its own DATA_ROOT, BOTLER_CONFIG_DIR and BOTLER_HOME_DIR."},
+		{desktopclient.RoleServerApp, "The in-app backend helper receives these values when it starts."},
+	} {
+		app := testSettingsApp(t)
+		app.sfRole.Set(tc.role)
+		app.settingsCategory.Set("paths")
+		tester := ui.NewTester(app.settingsView, 820, 660)
+		tester.Frame()
+		if !tester.HasText(tc.want) {
+			t.Errorf("%s paths page missing backend env note %q: %v", tc.role, tc.want, tester.Texts())
+		}
+	}
+}
+
+func TestProjectViewShowsLoadingStateWhileNavigating(t *testing.T) {
+	profile := desktopclient.DefaultProfile()
+	app := newDesktopApp(profile)
+	t.Cleanup(app.cancel)
+	app.projects.Set([]homeProject{{ID: "notes", Name: "Notes", Path: "notes/"}})
+	tester := ui.NewTester(app.view, 1180, 780)
+	app.nav.Set("data")
+	tester.Frame()
+	app.activeProject.Set("notes")
+	app.projectLoading.Set(true)
+	tester.Frame()
+	if !tester.HasText("Loading project…") {
+		t.Fatalf("project view missing loading state: %v", tester.Texts())
+	}
+	app.projectLoading.Set(false)
+	tester.Frame()
+	if tester.HasText("Loading project…") {
+		t.Fatalf("project loading state stayed after load finished: %v", tester.Texts())
+	}
+}
+
+func TestDisconnectClearsProjectLoading(t *testing.T) {
+	app := newDesktopApp(desktopclient.DefaultProfile())
+	t.Cleanup(app.cancel)
+	app.projectLoading.Set(true)
+	app.disconnect("Stopped")
+	if app.projectLoading.Peek() {
+		t.Fatal("disconnect left project loading active")
 	}
 }

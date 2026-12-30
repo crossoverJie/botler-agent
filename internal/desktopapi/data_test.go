@@ -62,6 +62,12 @@ func TestDataProjectsListsBackendLibrary(t *testing.T) {
 	if len(got.Projects) != 2 || got.Projects[0].ID != "notes" || got.Projects[1].URL != "https://example.com" {
 		t.Fatalf("projects = %+v", got.Projects)
 	}
+	var rawResp struct {
+		HasProjectsFile bool `json:"has_projects_file"`
+	}
+	if err := json.Unmarshal(body, &rawResp); err != nil || !rawResp.HasProjectsFile {
+		t.Fatalf("has_projects_file = %v, want true", rawResp.HasProjectsFile)
+	}
 }
 
 func TestDataProjectsMissingFileIsEmptyLibrary(t *testing.T) {
@@ -71,10 +77,11 @@ func TestDataProjectsMissingFileIsEmptyLibrary(t *testing.T) {
 		t.Fatalf("status = %d, want 200: %s", status, body)
 	}
 	var got struct {
-		Projects []DataProject `json:"projects"`
+		Projects        []DataProject `json:"projects"`
+		HasProjectsFile bool          `json:"has_projects_file"`
 	}
-	if err := json.Unmarshal(body, &got); err != nil || len(got.Projects) != 0 {
-		t.Fatalf("projects = %s, err = %v", body, err)
+	if err := json.Unmarshal(body, &got); err != nil || len(got.Projects) != 0 || got.HasProjectsFile {
+		t.Fatalf("response = %s, err = %v", body, err)
 	}
 }
 

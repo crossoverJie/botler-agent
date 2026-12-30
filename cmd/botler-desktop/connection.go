@@ -637,9 +637,11 @@ func (a *desktopApp) disconnect(detail string) {
 	if a.dataSourceBackend() {
 		a.projects.Set([]homeProject{})
 		a.dataHomeDir.Set("")
+		a.dataHasProjectsFile.Set(false)
 		a.projectError.Set("")
 		a.activeProject.Set("")
 	}
+	a.projectLoading.Set(false)
 	a.client = nil
 	if a.remote != nil {
 		a.remote.Close()

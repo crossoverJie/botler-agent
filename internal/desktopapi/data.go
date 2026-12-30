@@ -23,8 +23,9 @@ type DataProject struct {
 }
 
 type dataProjectsResponse struct {
-	HomeDir  string        `json:"home_dir"`
-	Projects []DataProject `json:"projects"`
+	HomeDir         string        `json:"home_dir"`
+	Projects        []DataProject `json:"projects"`
+	HasProjectsFile bool          `json:"has_projects_file"`
 }
 
 func (s *Server) dataRoutes() {
@@ -42,14 +43,22 @@ func (s *Server) handleDataProjects(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	projects, err := readDataProjects(home)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		writeError(w, http.StatusInternalServerError, "read projects.json failed: "+err.Error())
-		return
+	hasFile := true
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			writeError(w, http.StatusInternalServerError, "read projects.json failed: "+err.Error())
+			return
+		}
+		hasFile = false
 	}
 	if projects == nil {
 		projects = []DataProject{}
 	}
-	writeJSON(w, http.StatusOK, dataProjectsResponse{HomeDir: filepath.Clean(home), Projects: projects})
+	writeJSON(w, http.StatusOK, dataProjectsResponse{
+		HomeDir:         filepath.Clean(home),
+		Projects:        projects,
+		HasProjectsFile: hasFile,
+	})
 }
 
 // handleDataProjectFile serves one static file of a project under the

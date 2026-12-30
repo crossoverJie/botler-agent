@@ -525,6 +525,20 @@ func settingsSections(a *desktopApp) []settingSection {
 						},
 					}},
 				},
+				{
+					ID: "paths-role-note", Title: "",
+					Kind: settingInfo, Wide: true,
+					Info: func() string {
+						switch a.sfRole.Get() {
+						case desktopclient.RoleServerLocal:
+							return "The Docker/CLI backend does not read these settings. Set DATA_ROOT, BOTLER_CONFIG_DIR and BOTLER_HOME_DIR in the backend container or process and mount the directories it needs."
+						case desktopclient.RoleClient:
+							return "These paths apply only to local features on this computer (Run Agent and Data source This computer). The remote backend uses its own DATA_ROOT, BOTLER_CONFIG_DIR and BOTLER_HOME_DIR."
+						default:
+							return "The in-app backend helper receives these values when it starts."
+						}
+					},
+				},
 			},
 		},
 		{

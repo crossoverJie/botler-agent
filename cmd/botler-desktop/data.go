@@ -97,7 +97,9 @@ func (a *desktopApp) dataHomeView() {
 			ui.ProgressBar(float32(-1)).Label("Data projects loading progress").
 				Style(s.Width(s.Fill), s.Height(2), s.Radius(0), s.NoShrink(true), s.TextColor(tokens.Accent))
 		})
-		ui.Show(func() bool { return a.projectError.Get() != "" && !a.dataWaiting() }, func() {
+		ui.Show(func() bool {
+			return a.projectError.Get() != "" && len(a.projects.Get()) > 0 && !a.dataWaiting()
+		}, func() {
 			ui.Row().Style(bannerStyle).Children(func() {
 				ui.Icon(icons.alert).Style(s.Width(15), s.Height(15), s.TextColor(tokens.Warning), s.NoShrink(true))
 				ui.Text(a.projectError).Style(smallMutedStyle, s.Grow(1), s.MinWidth(0))
@@ -111,31 +113,49 @@ func (a *desktopApp) dataHomeView() {
 			ui.Show(func() bool { return a.dataWaiting() }, func() {
 				ui.Column().Style(pageBody).Children(dataLoadingState)
 			}, func() {
-				ui.Show(func() bool { return len(a.projects.Get()) == 0 }, func() {
-					emptyStateView(icons.folder, "No botler-home projects found", func() string {
-						if a.dataSourceBackend() {
-							return "Create projects.json in the backend's BOTLER_HOME_DIR."
-						}
-						return "Set BOTLER_HOME_DIR in Settings or create projects.json in the local botler-home directory."
-					}, "", nil)
+				ui.Show(func() bool {
+					return len(a.projects.Get()) == 0 && a.projectError.Get() != ""
 				}, func() {
-					ui.GridView(a.projects, func(item homeProject) string { return item.ID }, func(item homeProject, _ ui.ListRow) {
-						lane := projectLane(item.ID)
-						ui.Column().Style(dataCardStyle).Children(func() {
-							ui.Box().Style(dataIconWrap, s.Background(lane.face)).Children(func() {
-								if item.Icon != "" {
-									ui.Text(item.Icon).Style(rem(20))
-								} else {
-									ui.Icon(icons.grid).Style(s.Width(20), s.Height(20), s.TextColor(lane.text))
+					ui.Column().Style(pageBody).Children(func() {
+						emptyStateView(icons.folder, "Data projects could not be loaded", a.projectError, "Retry", a.reloadDataProjects)
+					})
+				}, func() {
+					ui.Show(func() bool { return len(a.projects.Get()) == 0 }, func() {
+						emptyStateView(icons.folder, "No botler-home projects found", func() string {
+							if a.dataSourceBackend() {
+								home := strings.TrimSpace(a.dataHomeDir.Get())
+								if !a.dataHasProjectsFile.Get() {
+									if home != "" {
+										return "No projects.json in the backend's BOTLER_HOME_DIR (" + home + "). Create projects.json there, or set BOTLER_HOME_DIR on the backend."
+									}
+									return "No projects.json in the backend's BOTLER_HOME_DIR. Create projects.json there, or set BOTLER_HOME_DIR on the backend."
+								}
+								if home != "" {
+									return "The backend's projects.json in " + home + " lists no projects."
+								}
+								return "The backend's projects.json lists no projects."
+							}
+							return "Set BOTLER_HOME_DIR in Settings or create projects.json in the local botler-home directory."
+						}, "", nil)
+					}, func() {
+						ui.GridView(a.projects, func(item homeProject) string { return item.ID }, func(item homeProject, _ ui.ListRow) {
+							lane := projectLane(item.ID)
+							ui.Column().Style(dataCardStyle).Children(func() {
+								ui.Box().Style(dataIconWrap, s.Background(lane.face)).Children(func() {
+									if item.Icon != "" {
+										ui.Text(item.Icon).Style(rem(20))
+									} else {
+										ui.Icon(icons.grid).Style(s.Width(20), s.Height(20), s.TextColor(lane.text))
+									}
+								})
+								ui.Text(item.Name).Style(rem(15), s.FontWeight(s.Semibold), s.SingleLine(true))
+								ui.Text(item.Desc).Style(smallMutedStyle, s.MaxLines(2))
+								if item.URL != "" {
+									ui.Text("Opens in browser").Style(smallFaintStyle)
 								}
 							})
-							ui.Text(item.Name).Style(rem(15), s.FontWeight(s.Semibold), s.SingleLine(true))
-							ui.Text(item.Desc).Style(smallMutedStyle, s.MaxLines(2))
-							if item.URL != "" {
-								ui.Text("Opens in browser").Style(smallFaintStyle)
-							}
-						})
-					}).CellSize(240, 138).OnActivate(a.openProject).Style(dataGridStyle).Label("Data projects")
+						}).CellSize(240, 138).OnActivate(a.openProject).Style(dataGridStyle).Label("Data projects")
+					})
 				})
 			})
 		})
@@ -183,6 +203,7 @@ func (a *desktopApp) projectView(id string) {
 			})
 			iconButton(icons.refresh, "Refresh project", func() {
 				if a.webview != nil && a.webview.Page() != nil {
+					a.projectLoading.Set(true)
 					a.webview.Page().Reload()
 				}
 			})
@@ -192,9 +213,29 @@ func (a *desktopApp) projectView(id string) {
 		})
 		ui.Column().Style(dataPaneStyle).Children(func() {
 			if a.webview != nil {
-				ui.WebView(a.webview).Style(webViewStyle)
+				ui.WebView(a.webview).Style(webViewStyle).Children(func() {
+					ui.Show(a.projectLoading, projectLoadingOverlay)
+				})
+			} else {
+				ui.Show(a.projectLoading, func() {
+					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Radius(10)).Children(projectLoadingState)
+				})
 			}
 		})
+	})
+}
+
+// projectLoadingOverlay paints a centered loading state over the WebView
+// while a project page is navigating.
+func projectLoadingOverlay() {
+	ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Direction(s.Horizontal),
+		s.Align(s.Center), s.Justify(s.Center), s.Background(tokens.Card)).Children(projectLoadingState)
+}
+
+func projectLoadingState() {
+	ui.Column().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+		ui.Spinner().Label("Loading project").Style(s.Width(28), s.Height(28), s.TextColor(tokens.Accent))
+		ui.Text("Loading project…").Style(rem(15), s.FontWeight(s.Semibold), s.TextColor(tokens.Text))
 	})
 }
 
@@ -215,7 +256,9 @@ func (a *desktopApp) openProject(project homeProject) {
 		}
 		a.projectError.Set("")
 		a.activeProject.Set(project.ID)
+		a.projectLoading.Set(true)
 		if err := a.webview.Page().LoadURL(target); err != nil {
+			a.projectLoading.Set(false)
 			a.projectError.Set("WebView navigation failed: " + err.Error())
 		}
 		return
@@ -231,6 +274,7 @@ func (a *desktopApp) openProject(project homeProject) {
 	}
 	fileURL := (&url.URL{Scheme: "file", Path: index}).String()
 	a.activeProject.Set(project.ID)
+	a.projectLoading.Set(true)
 	if err := a.webview.Page().LoadURL(fileURL); err != nil {
 		a.openViaLoopback()
 	}
@@ -266,12 +310,17 @@ func (a *desktopApp) ensureWebView() error {
 	if err != nil {
 		return err
 	}
+	view.Page().OnWillNavigate(func(*mygo.NavigateEvent) {
+		a.postMain(func() { a.projectLoading.Set(true) })
+	})
 	view.Page().OnDidFinishLoad(func() {
 		_, _ = view.Page().Eval(botlerHomeHideJS)
+		a.postMain(func() { a.projectLoading.Set(false) })
 	})
 	view.Page().OnDidFailLoad(func(loadErr *mygo.LoadError) {
+		a.postMain(func() { a.projectLoading.Set(false) })
 		if strings.HasPrefix(loadErr.URL, "file://") {
-			a.openViaLoopback()
+			a.postMain(a.openViaLoopback)
 		}
 	})
 	a.webview = view
@@ -293,7 +342,9 @@ func (a *desktopApp) openViaLoopback() {
 	}
 	projectPath := strings.TrimSuffix(strings.TrimPrefix(filepath.ToSlash(project.Path), "/"), "/")
 	target := a.webServer.base + "/" + projectPath + "/index.html"
+	a.projectLoading.Set(true)
 	if err := a.webview.Page().LoadURL(target); err != nil {
+		a.projectLoading.Set(false)
 		a.projectError.Set("WebView navigation failed: " + err.Error())
 	}
 }

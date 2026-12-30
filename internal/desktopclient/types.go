@@ -195,6 +195,7 @@ type DataProject struct {
 
 // DataProjects is the backend Data project library.
 type DataProjects struct {
-	HomeDir  string        `json:"home_dir"`
-	Projects []DataProject `json:"projects"`
+	HomeDir         string        `json:"home_dir"`
+	Projects        []DataProject `json:"projects"`
+	HasProjectsFile bool          `json:"has_projects_file"`
 }

@@ -248,16 +248,20 @@ type desktopApp struct {
 	// dataHomeDir is the home directory the backend reported for the Data
 	// page; dataLoading tracks an in-flight backend project load and
 	// dataLoadSeq rejects results of a superseded one.
-	dataLoading *ui.Signal[bool]
-	dataHomeDir *ui.Signal[string]
-	dataLoadSeq int
-	dataCancel  context.CancelFunc
+	dataLoading         *ui.Signal[bool]
+	dataHomeDir         *ui.Signal[string]
+	dataHasProjectsFile *ui.Signal[bool]
+	dataLoadSeq         int
+	dataCancel          context.CancelFunc
 	// dataProxy serves backend project pages to the WebView over loopback.
 	dataProxy       *desktopclient.DataProxy
 	dataProxyClient *desktopclient.Client
-	webview         *mygo.WebView
-	webRules        *mygo.ContentRules
-	webServer       *httpServer
+	// projectLoading is true while the project WebView is navigating, so a
+	// slow Tailscale project load shows a spinner over the page.
+	projectLoading *ui.Signal[bool]
+	webview        *mygo.WebView
+	webRules       *mygo.ContentRules
+	webServer      *httpServer
 
 	settingsCategory *ui.Signal[string]
 	settingsStatus   *ui.Signal[string]
@@ -435,6 +439,8 @@ func newDesktopApp(profile desktopclient.Profile) *desktopApp {
 		projectError:          signal(""),
 		dataLoading:           signal(false),
 		dataHomeDir:           signal(""),
+		dataHasProjectsFile:   signal(false),
+		projectLoading:        signal(false),
 		settingsCategory:      signal("backend"),
 		settingsStatus:        signal(""),
 		sfAppearance:          signal(normalizeAppearance(profile.Appearance)),

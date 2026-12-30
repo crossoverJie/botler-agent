@@ -63,6 +63,7 @@ func (a *desktopApp) loadDataProjectsAsync() {
 	if client == nil {
 		a.projects.Set([]homeProject{})
 		a.dataHomeDir.Set("")
+		a.dataHasProjectsFile.Set(false)
 		a.projectError.Set("")
 		return
 	}
@@ -85,6 +86,7 @@ func (a *desktopApp) loadDataProjectsAsync() {
 				return
 			}
 			a.dataHomeDir.Set(library.HomeDir)
+			a.dataHasProjectsFile.Set(library.HasProjectsFile)
 			a.projects.Set(homeProjectsFromData(library.Projects))
 			a.projectError.Set("")
 			if active := a.activeProject.Peek(); active != "" {
