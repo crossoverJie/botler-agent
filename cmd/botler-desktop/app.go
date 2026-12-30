@@ -251,27 +251,37 @@ type desktopApp struct {
 
 	settingsCategory *ui.Signal[string]
 	settingsStatus   *ui.Signal[string]
-	sfAppearance     *ui.Signal[string]
-	showStatusBar    *ui.Signal[bool]
-	sfDisplayName    *ui.Signal[string]
-	sfAvatarKind     *ui.Signal[string]
-	sfAvatarPreset   *ui.Signal[string]
-	avatarRev        *ui.Signal[int]
-	tailscaleURL     *ui.Signal[string]
-	tailscaleInfo    *ui.Signal[string]
-	connectionInfo   *ui.Signal[string]
-	sfRole           *ui.Signal[string]
-	sfExpose         *ui.Signal[bool]
-	sfEndpoint       *ui.Signal[string]
-	sfTSNode         *ui.Signal[string]
-	sfTSClient       *ui.Signal[string]
-	sfTSOwner        *ui.Signal[string]
-	sfHelperBinary   *ui.Signal[string]
-	sfDataRoot       *ui.Signal[string]
-	sfConfigDir      *ui.Signal[string]
-	sfHomeDir        *ui.Signal[string]
-	sfOpenAtLogin    *ui.Signal[bool]
-	sfSystemPrompt   *ui.Signal[string]
+	// settingsSaveTimer and settingsSavePending debounce text edits in
+	// Settings: a keystroke pause writes the profile, and closing the
+	// window flushes an edit that has not landed yet.
+	settingsSaveTimer   *time.Timer
+	settingsSavePending bool
+	// settingsSaveSeq rejects a timer callback that was superseded by a
+	// newer edit or an immediate save.
+	settingsSaveSeq int
+	// closeSettingsWindowFn replaces closing the settings window in tests.
+	closeSettingsWindowFn func()
+	sfAppearance          *ui.Signal[string]
+	showStatusBar         *ui.Signal[bool]
+	sfDisplayName         *ui.Signal[string]
+	sfAvatarKind          *ui.Signal[string]
+	sfAvatarPreset        *ui.Signal[string]
+	avatarRev             *ui.Signal[int]
+	tailscaleURL          *ui.Signal[string]
+	tailscaleInfo         *ui.Signal[string]
+	connectionInfo        *ui.Signal[string]
+	sfRole                *ui.Signal[string]
+	sfExpose              *ui.Signal[bool]
+	sfEndpoint            *ui.Signal[string]
+	sfTSNode              *ui.Signal[string]
+	sfTSClient            *ui.Signal[string]
+	sfTSOwner             *ui.Signal[string]
+	sfHelperBinary        *ui.Signal[string]
+	sfDataRoot            *ui.Signal[string]
+	sfConfigDir           *ui.Signal[string]
+	sfHomeDir             *ui.Signal[string]
+	sfOpenAtLogin         *ui.Signal[bool]
+	sfSystemPrompt        *ui.Signal[string]
 	// sfSystemPromptDefault is true when the backend had no system-prompt.md
 	// and the shown prompt is its built-in default. sfSystemPromptError
 	// carries a failed load so the page does not look silently empty.
@@ -639,17 +649,21 @@ func connectionProfileChanged(previous, next desktopclient.Profile) bool {
 // re-applies the new settings at once (starts the local backend or reconnects),
 // while unrelated saves leave the live connection alone.
 func (a *desktopApp) applyProfile() {
-	a.saveProfile(true)
+	a.cancelPendingSettingsSave()
+	a.saveProfile(true, true)
 }
 
 // saveProfileOnly saves the settings form without reconnecting. Connection
 // actions (start, restart, test) use it because they drive the connection
 // themselves right after the save.
 func (a *desktopApp) saveProfileOnly() {
-	a.saveProfile(false)
+	a.cancelPendingSettingsSave()
+	a.saveProfile(false, true)
 }
 
-func (a *desktopApp) saveProfile(applyConnectionChanges bool) {
+// saveProfile persists the form. announce shows the "Saved" toast; automatic
+// saves stay quiet and only report failures or connection changes' own status.
+func (a *desktopApp) saveProfile(applyConnectionChanges, announce bool) {
 	previous := a.profile
 	profile := a.profileFromSignals()
 	if err := desktopclient.SaveProfile(profile); err != nil {
@@ -673,12 +687,15 @@ func (a *desktopApp) saveProfile(applyConnectionChanges bool) {
 	// changed: an unpackaged build cannot register one, and unrelated
 	// saves must not report that as a failure.
 	status := "Saved"
-	if profile.OpenAtLogin != previous.OpenAtLogin {
+	loginChanged := profile.OpenAtLogin != previous.OpenAtLogin
+	if loginChanged {
 		if err := mygo.App.SetOpenAtLogin(profile.OpenAtLogin); err != nil {
 			status = "Saved, but login-item update failed: " + err.Error()
 		}
 	}
-	a.setSettingsStatus(status)
+	if announce || (loginChanged && status != "Saved") {
+		a.setSettingsStatus(status)
+	}
 	if applyConnectionChanges && connectionProfileChanged(previous, profile) {
 		a.connectionInfo.Set("")
 		if profile.Role == desktopclient.RoleServerApp {

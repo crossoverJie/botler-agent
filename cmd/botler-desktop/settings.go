@@ -3,15 +3,24 @@ package main
 import (
 	"encoding/base64"
 	"fmt"
-	"reflect"
 	"strings"
+	"time"
 
 	"github.com/crossoverJie/botler-agent/internal/control"
 	"github.com/crossoverJie/botler-agent/internal/desktopclient"
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 )
+
+// settingsAutoSaveDelay is how long typing must pause before a text field is
+// written, matching Mojian's settings debounce.
+const settingsAutoSaveDelay = 400 * time.Millisecond
+
+// openSettingsDialog opens the native picker for Paths and Helper binary;
+// tests replace it.
+var openSettingsDialog = mygo.Dialog.Open
 
 // systemPromptMarkdownOptions renders the system prompt as finished Markdown,
 // keeping its source line breaks.
@@ -103,9 +112,94 @@ func (a *desktopApp) loadWechatAsync() {
 	}()
 }
 
-// settingsDirty reports whether the form differs from the saved profile.
-func (a *desktopApp) settingsDirty() bool {
-	return !reflect.DeepEqual(a.profileFromSignals(), a.profile)
+// scheduleSettingsAutoSave debounces a text edit in Settings. A window arms
+// the timer; without one (tests drive the view through ui.Tester) the edit
+// stays pending until flushSettingsAutoSave runs.
+func (a *desktopApp) scheduleSettingsAutoSave() {
+	a.settingsSavePending = true
+	if a.settingsSaveTimer != nil {
+		a.settingsSaveTimer.Stop()
+		a.settingsSaveTimer = nil
+	}
+	a.settingsSaveSeq++
+	seq := a.settingsSaveSeq
+	if a.win == nil && a.settingsWin == nil && a.uiPost == nil {
+		return
+	}
+	a.settingsSaveTimer = time.AfterFunc(settingsAutoSaveDelay, func() {
+		a.postMain(func() {
+			if seq != a.settingsSaveSeq || a.rootCtx.Err() != nil {
+				return
+			}
+			a.settingsSaveTimer = nil
+			a.flushSettingsAutoSave()
+		})
+	})
+}
+
+// cancelPendingSettingsSave drops an unlanded debounced edit.
+func (a *desktopApp) cancelPendingSettingsSave() {
+	a.settingsSaveSeq++
+	if a.settingsSaveTimer != nil {
+		a.settingsSaveTimer.Stop()
+		a.settingsSaveTimer = nil
+	}
+	a.settingsSavePending = false
+}
+
+// autoSaveSettings persists every form field at once, for controls that do
+// not type (switches, selects and the agent visibility switches).
+func (a *desktopApp) autoSaveSettings() {
+	a.cancelPendingSettingsSave()
+	a.saveProfile(true, false)
+}
+
+// flushSettingsAutoSave lands a debounced edit immediately, as closing
+// Settings or pressing Escape asks.
+func (a *desktopApp) flushSettingsAutoSave() {
+	pending := a.settingsSavePending
+	a.cancelPendingSettingsSave()
+	if pending {
+		a.saveProfile(true, false)
+	}
+}
+
+// closeSettingsWindow flushes edits and closes the settings window.
+func (a *desktopApp) closeSettingsWindow() {
+	a.flushSettingsAutoSave()
+	if a.closeSettingsWindowFn != nil {
+		a.closeSettingsWindowFn()
+		return
+	}
+	if a.settingsWin != nil && !a.settingsWin.IsDestroyed() {
+		a.settingsWin.Close()
+	}
+}
+
+// pickSettingsPath opens a native picker and writes the chosen path into sig,
+// then saves at once. directory picks a folder (Paths page); otherwise a file
+// (the helper binary).
+func (a *desktopApp) pickSettingsPath(sig *ui.Signal[string], label string, directory bool) {
+	opts := mygo.OpenDialogOptions{
+		Parent:      a.settingsWin,
+		Title:       "Choose " + label,
+		DefaultPath: desktopclient.ExpandPath(sig.Peek()),
+	}
+	if directory {
+		opts.Directory = true
+		opts.CreateDirectories = true
+	}
+	go func() {
+		paths, err := openSettingsDialog(opts)
+		if err != nil || len(paths) == 0 {
+			return
+		}
+		chosen := paths[0]
+		a.postMain(func() {
+			sig.Set(chosen)
+			a.autoSaveSettings()
+		})
+	}()
 }
 
 // applyAppearancePreference persists and applies an appearance change at
@@ -160,6 +254,7 @@ func (a *desktopApp) settingsView() {
 	c := ui.Current()
 	applyTheme(c)
 	bar := c.TitleBar()
+	ui.Shortcut(0, ui.KeyEscape, a.closeSettingsWindow)
 	ui.Watch(a.sfAppearance.Get, func(value, prev string) {
 		if prev != "" && value != prev {
 			a.applyAppearancePreference(value)
@@ -178,12 +273,72 @@ func (a *desktopApp) settingsView() {
 		a.applyDisplayNamePreference(normalized)
 	})
 
+	// Every other field saves itself: selects and switches at once, text
+	// fields after a typing pause. The first watch run only records the
+	// mounted value and never writes.
+	watchSelection := func(compute func() string, changed func(string) bool) {
+		first := true
+		ui.Watch(compute, func(value, _ string) {
+			if first {
+				first = false
+				return
+			}
+			if changed(value) {
+				a.autoSaveSettings()
+			}
+		})
+	}
+	watchToggle := func(compute func() bool, changed func(bool) bool) {
+		first := true
+		ui.Watch(compute, func(value, _ bool) {
+			if first {
+				first = false
+				return
+			}
+			if changed(value) {
+				a.autoSaveSettings()
+			}
+		})
+	}
+	watchText := func(compute func() string, changed func(string) bool) {
+		first := true
+		ui.Watch(compute, func(value, _ string) {
+			if first {
+				first = false
+				return
+			}
+			if changed(value) {
+				a.scheduleSettingsAutoSave()
+			}
+		})
+	}
+
+	watchSelection(a.sfRole.Get, func(v string) bool { return v != a.profile.Role })
+	watchToggle(a.sfExpose.Get, func(v bool) bool { return v != a.profile.ExposeViaTailscale })
+	watchToggle(a.sfOpenAtLogin.Get, func(v bool) bool { return v != a.profile.OpenAtLogin })
+	watchText(a.sfEndpoint.Get, func(v string) bool { return strings.TrimSpace(v) != a.profile.RemoteEndpoint })
+	watchText(a.sfTSNode.Get, func(v string) bool { return strings.TrimSpace(v) != a.profile.TailscaleNode })
+	watchText(a.sfTSClient.Get, func(v string) bool { return strings.TrimSpace(v) != a.profile.TailscaleClient })
+	watchText(a.sfTSOwner.Get, func(v string) bool { return strings.TrimSpace(v) != a.profile.TailscaleOwner })
+	watchText(a.sfHelperBinary.Get, func(v string) bool {
+		return desktopclient.ExpandPath(v) != a.profile.HelperBinary
+	})
+	watchText(a.sfDataRoot.Get, func(v string) bool {
+		return desktopclient.ExpandPath(v) != a.profile.DataRoot
+	})
+	watchText(a.sfConfigDir.Get, func(v string) bool {
+		return desktopclient.ExpandPath(v) != a.profile.ConfigDir
+	})
+	watchText(a.sfHomeDir.Get, func(v string) bool {
+		return desktopclient.ExpandPath(v) != a.profile.BotlerHomeDir
+	})
+
 	ui.Box().Style(appRootStyle, backdropStyle()).Children(func() {
 		backdropGlow()
 		ui.Column().Style(appShellStyle).Children(func() {
 			// The title bar spans the whole window, like the main window's:
-			// brand mark and title on the left, the form's save actions on
-			// the right.
+			// brand mark and title on the left. Settings save as they change
+			// (Escape or the window's close button closes this window).
 			ui.Row().DragWindow().Style(s.Dynamic(func() s.Attr {
 				b := bar.Get()
 				return s.Of(
@@ -198,11 +353,7 @@ func (a *desktopApp) settingsView() {
 			})).Children(func() {
 				brandMark(brandBitmap(20), 20, 6).Label("Botler logo").AccessHidden(true).Tooltip("Botler")
 				ui.Text("Settings").Style(pageTitleStyle).Role(ui.RoleHeading).Level(1)
-				ui.Show(func() bool { return a.settingsDirty() }, func() {
-					ui.Text("Unsaved changes").Style(smallMutedStyle)
-				})
 				ui.Spacer()
-				ui.PrimaryButton("Save").OnClick(a.applyProfile)
 			})
 			ui.Row().Style(settingsContentRowStyle).Children(func() {
 				a.settingsRailView()

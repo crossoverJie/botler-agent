@@ -251,7 +251,7 @@ func (a *desktopApp) agentSettingsView() {
 					status.Tooltip(func() string { return agentStatusText(agent) })
 				})
 				ui.Show(func() bool { return a.agentInstalled(agent) }, func() {
-					ui.Switch(a.agentShown[agent.ID], "").Label("Show " + agent.Name)
+					ui.Switch(a.agentShown[agent.ID], "").Label("Show " + agent.Name).OnChange(a.autoSaveSettings)
 				}, func() {
 					ui.Switch(a.agentOff, "").Label("Show " + agent.Name).Disabled(func() bool { return true })
 				})

@@ -150,10 +150,19 @@ func (a *desktopApp) openSettings() {
 	win.OnResize(func() { syncShellRadius(win, a.settingsShellRadius) })
 	win.OnEnterFullScreen(func() { syncShellRadius(win, a.settingsShellRadius) })
 	win.OnLeaveFullScreen(func() { syncShellRadius(win, a.settingsShellRadius) })
-	win.OnClosed(func() { a.settingsWin = nil })
+	win.OnClosed(func() {
+		a.flushSettingsAutoSave()
+		a.settingsWin = nil
+	})
 }
 
 func (a *desktopApp) shutdown() {
+	if a.settingsSavePending {
+		a.cancelPendingSettingsSave()
+		a.saveProfile(false, false)
+	} else {
+		a.cancelPendingSettingsSave()
+	}
 	if a.profile.Role == desktopclient.RoleServerApp {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		_, _ = desktophelper.StopAt(ctx, a.profile.RuntimeFile)

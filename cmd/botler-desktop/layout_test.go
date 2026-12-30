@@ -312,11 +312,11 @@ func TestSettingsFitsMinimumWindowWithSidebar(t *testing.T) {
 	tester.Frame()
 	tester.SetTitleBar(ui.TitleBar{Height: 38, Left: 78, Right: 0, Bottom: 38, ControlsLeft: 12})
 	tester.Frame()
-	save, ok := tester.AccessByRole(ui.RoleButton, "Save")
+	logo, ok := tester.Find("Botler logo")
 	if !ok {
-		t.Fatal("Save button not found in settings")
+		t.Fatal("settings title bar not found")
 	}
-	withinWindow(t, "settings Save", save.Bounds, width, height)
+	withinWindow(t, "settings title bar", logo, width, height)
 	if err := tester.Click("Paths"); err != nil {
 		t.Fatalf("clicking settings category: %v", err)
 	}

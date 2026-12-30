@@ -180,16 +180,12 @@ func TestAgentSettingsListsAgentsAndOnlyInstalledAreShown(t *testing.T) {
 	if app.agentShown["claude-code"].Peek() {
 		t.Fatal("clicking Show Claude Code did not hide it")
 	}
-	if !app.settingsDirty() {
-		t.Fatal("hiding an agent did not mark the settings form dirty")
-	}
-	app.applyProfile()
 	saved, err := desktopclient.LoadProfile()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(saved.HiddenAgents) != 1 || saved.HiddenAgents[0] != "claude-code" {
-		t.Fatalf("saved HiddenAgents = %v, want [claude-code]", saved.HiddenAgents)
+		t.Fatalf("hiding an agent did not auto-save: HiddenAgents = %v", saved.HiddenAgents)
 	}
 }
 

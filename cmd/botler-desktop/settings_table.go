@@ -77,6 +77,22 @@ type settingButton struct {
 	Busy     func() bool
 }
 
+// settingPicker marks a text row that pairs the field with a native
+// Choose… button: a folder picker on the Paths page, a file picker for the
+// helper binary.
+type settingPicker uint8
+
+const (
+	settingPickNone settingPicker = iota
+	settingPickDirectory
+	settingPickFile
+)
+
+var (
+	settingPathControlStyle = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.NoShrink(true))
+	settingPathFieldStyle   = s.Of(s.Width(190), s.NoShrink(true))
+)
+
 // settingRow is one row of a settings page. The table below declares every
 // row once; the renderer draws it, and the search index reads the same
 // entries, so a row the page shows is always findable.
@@ -97,6 +113,8 @@ type settingRow struct {
 	Buttons     []settingButton
 	Info        func() string
 	Custom      func()
+	// Picker pairs a settingText row with a Choose… button.
+	Picker settingPicker
 	// Wide draws Custom across the content width without the label column.
 	Wide bool
 }
@@ -228,9 +246,10 @@ func settingsSections(a *desktopApp) []settingSection {
 				},
 				{
 					ID: "helper-binary", Title: "Helper binary", Label: "Optional external helper binary",
-					Kind: settingText, Signal: a.sfHelperBinary, Placeholder: "Bundled helper when empty",
-					Help: "Optional. Empty uses the bundled helper.",
-					Show: isServerApp,
+					Kind: settingText, Signal: a.sfHelperBinary, Picker: settingPickFile,
+					Placeholder: "Bundled helper when empty",
+					Help:        "Optional. Empty uses the bundled helper.",
+					Show:        isServerApp,
 				},
 				{
 					ID: "backend-controls", Title: "Backend",
@@ -462,9 +481,9 @@ func settingsSections(a *desktopApp) []settingSection {
 			Title:    "Local paths",
 			Detail:   "These paths configure the local helper and local native tools.",
 			Rows: []settingRow{
-				{ID: "data-root", Title: "DATA_ROOT", Label: "DATA_ROOT", Kind: settingText, Signal: a.sfDataRoot, Placeholder: "/path/to/data"},
-				{ID: "config-dir", Title: "BOTLER_CONFIG_DIR", Label: "BOTLER_CONFIG_DIR", Kind: settingText, Signal: a.sfConfigDir, Placeholder: "~/.botler-agent"},
-				{ID: "home-dir", Title: "BOTLER_HOME_DIR", Label: "BOTLER_HOME_DIR", Kind: settingText, Signal: a.sfHomeDir, Placeholder: "~/botler-home"},
+				{ID: "data-root", Title: "DATA_ROOT", Label: "DATA_ROOT", Kind: settingText, Signal: a.sfDataRoot, Picker: settingPickDirectory, Placeholder: "/path/to/data"},
+				{ID: "config-dir", Title: "BOTLER_CONFIG_DIR", Label: "BOTLER_CONFIG_DIR", Kind: settingText, Signal: a.sfConfigDir, Picker: settingPickDirectory, Placeholder: "~/.botler-agent"},
+				{ID: "home-dir", Title: "BOTLER_HOME_DIR", Label: "BOTLER_HOME_DIR", Kind: settingText, Signal: a.sfHomeDir, Picker: settingPickDirectory, Placeholder: "~/botler-home"},
 				{
 					ID: "cache", Title: "Cache",
 					Kind: settingAction,
@@ -680,7 +699,18 @@ func (a *desktopApp) drawSettingRow(row settingRow) {
 func (a *desktopApp) settingControl(row settingRow) {
 	switch row.Kind {
 	case settingText:
-		ui.TextInput(row.Signal).Placeholder(row.Placeholder).Style(settingFieldStyle).Label(row.label())
+		input := ui.TextInput(row.Signal).Placeholder(row.Placeholder).Label(row.label())
+		if row.Picker == settingPickNone {
+			input.Style(settingFieldStyle)
+			return
+		}
+		ui.Row().Style(settingPathControlStyle).Children(func() {
+			input.Style(settingPathFieldStyle)
+			directory := row.Picker == settingPickDirectory
+			ui.Button("Choose…").Label("Choose " + row.Title).OnClick(func() {
+				a.pickSettingsPath(row.Signal, row.Title, directory)
+			})
+		})
 	case settingToggle:
 		ui.Switch(row.Bool, "").Label(row.label())
 	case settingSelect:

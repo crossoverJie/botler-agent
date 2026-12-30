@@ -3,8 +3,10 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crossoverJie/botler-agent/internal/desktopclient"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -40,29 +42,195 @@ func TestSettingsRowsHaveUniqueIDs(t *testing.T) {
 	}
 }
 
-func TestSettingsTopBarHasSingleSaveAction(t *testing.T) {
+func TestSettingsHasNoSaveButton(t *testing.T) {
 	app := testSettingsApp(t)
 	tester := ui.NewTester(app.settingsView, 820, 660)
 	tester.Frame()
-	if _, ok := tester.AccessByRole(ui.RoleButton, "Save"); !ok {
-		t.Fatalf("settings top bar missing Save: %v", tester.Texts())
+	if _, ok := tester.AccessByRole(ui.RoleButton, "Save"); ok {
+		t.Fatalf("settings top bar still offers Save: %v", tester.Texts())
 	}
 	if _, ok := tester.AccessByRole(ui.RoleButton, "Save & reconnect"); ok {
-		t.Fatal("settings top bar still offers Save & reconnect; Save applies connection changes itself")
+		t.Fatal("settings top bar still offers Save & reconnect")
+	}
+	if tester.HasText("Unsaved changes") {
+		t.Fatal("auto-saving settings should not show an unsaved indicator")
 	}
 }
 
-func TestSettingsShowsUnsavedIndicator(t *testing.T) {
+func TestSettingsTextChangesAutoSaveAfterPause(t *testing.T) {
 	app := testSettingsApp(t)
 	tester := ui.NewTester(app.settingsView, 820, 660)
 	tester.Frame()
-	if tester.HasText("Unsaved changes") {
-		t.Fatal("fresh settings form should not show unsaved changes")
-	}
+	app.settingsCategory.Set("paths")
+	tester.Frame()
+
 	app.sfDataRoot.Set("/tmp/another-data-root")
 	tester.Frame()
-	if !tester.HasText("Unsaved changes") {
-		t.Fatalf("edited settings form did not show unsaved changes: %v", tester.Texts())
+	if !app.settingsSavePending {
+		t.Fatal("editing a text setting did not schedule an auto-save")
+	}
+	if saved := app.profile.DataRoot; saved == "/tmp/another-data-root" {
+		t.Fatal("text edit saved before the typing pause elapsed")
+	}
+	// Without a window the debounce timer stays pending until the flush
+	// that closing Settings or Escape runs. Connection updates go through
+	// a discarded UI post so the reconnect never touches signals off-loop.
+	app.uiPost = func(func()) {}
+	app.flushSettingsAutoSave()
+	if app.settingsSavePending {
+		t.Fatal("flush left the save pending")
+	}
+	saved, err := desktopclient.LoadProfile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.DataRoot != "/tmp/another-data-root" {
+		t.Fatalf("saved DATA_ROOT = %q, want /tmp/another-data-root", saved.DataRoot)
+	}
+}
+
+func TestSettingsSwitchAutoSavesImmediately(t *testing.T) {
+	app := testSettingsApp(t)
+	app.uiPost = func(func()) {}
+	tester := ui.NewTester(app.settingsView, 820, 660)
+	tester.Frame()
+	app.sfExpose.Set(true)
+	tester.Frame()
+	if app.settingsSavePending {
+		t.Fatal("a switch change should not wait for the text debounce")
+	}
+	saved, err := desktopclient.LoadProfile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !saved.ExposeViaTailscale {
+		t.Fatal("switch change was not saved immediately")
+	}
+}
+
+func TestSettingsEscapeClosesAndFlushesPendingEdit(t *testing.T) {
+	app := testSettingsApp(t)
+	closed := false
+	app.closeSettingsWindowFn = func() { closed = true }
+	tester := ui.NewTester(app.settingsView, 820, 660)
+	tester.Frame()
+	app.sfTSNode.Set("botler-new")
+	tester.Frame()
+	if !app.settingsSavePending {
+		t.Fatal("editing the Tailscale node name did not schedule an auto-save")
+	}
+	app.uiPost = func(func()) {}
+	tester.Key(0, ui.KeyEscape)
+	if !closed {
+		t.Fatal("Escape did not close the settings window")
+	}
+	saved, err := desktopclient.LoadProfile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.TailscaleNode != "botler-new" {
+		t.Fatalf("saved Tailscale node = %q, want botler-new", saved.TailscaleNode)
+	}
+}
+
+func TestSettingsPathRowsOfferChooseButtons(t *testing.T) {
+	app := testSettingsApp(t)
+	dialogs := make(chan mygo.OpenDialogOptions, 4)
+	previous := openSettingsDialog
+	openSettingsDialog = func(opts mygo.OpenDialogOptions) ([]string, error) {
+		dialogs <- opts
+		return []string{"/tmp/picked-data"}, nil
+	}
+	t.Cleanup(func() { openSettingsDialog = previous })
+	posted := make(chan func(), 4)
+	app.uiPost = func(fn func()) { posted <- fn }
+
+	tester := ui.NewTester(app.settingsView, 820, 660)
+	tester.Frame()
+	app.settingsCategory.Set("paths")
+	tester.Frame()
+	for _, label := range []string{"DATA_ROOT", "BOTLER_CONFIG_DIR", "BOTLER_HOME_DIR"} {
+		if _, ok := tester.AccessByRole(ui.RoleButton, "Choose "+label); !ok {
+			t.Fatalf("%s row missing its Choose button: %v", label, tester.Texts())
+		}
+	}
+	if err := tester.Click("Choose DATA_ROOT"); err != nil {
+		t.Fatalf("clicking Choose DATA_ROOT: %v", err)
+	}
+	var opts mygo.OpenDialogOptions
+	select {
+	case opts = <-dialogs:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Choose did not open the directory dialog")
+	}
+	if !opts.Directory || !opts.CreateDirectories {
+		t.Fatalf("dialog options = %+v, want a directory picker", opts)
+	}
+	select {
+	case fn := <-posted:
+		app.uiPost = func(func()) {}
+		fn()
+	case <-time.After(2 * time.Second):
+		t.Fatal("chosen directory was not posted back")
+	}
+	if got := app.sfDataRoot.Peek(); got != "/tmp/picked-data" {
+		t.Fatalf("DATA_ROOT signal = %q, want /tmp/picked-data", got)
+	}
+	saved, err := desktopclient.LoadProfile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.DataRoot != "/tmp/picked-data" {
+		t.Fatalf("saved DATA_ROOT = %q, want /tmp/picked-data", saved.DataRoot)
+	}
+}
+
+func TestSettingsHelperBinaryUsesFilePicker(t *testing.T) {
+	t.Setenv("BOTLER_DESKTOP_CONFIG_DIR", t.TempDir())
+	profile := desktopclient.DefaultProfile()
+	profile.Role = desktopclient.RoleServerApp
+	profile.BotlerHomeDir = t.TempDir()
+	app := newDesktopApp(profile)
+	t.Cleanup(app.cancel)
+	dialogs := make(chan mygo.OpenDialogOptions, 4)
+	previous := openSettingsDialog
+	openSettingsDialog = func(opts mygo.OpenDialogOptions) ([]string, error) {
+		dialogs <- opts
+		return []string{"/tmp/picked-helper"}, nil
+	}
+	t.Cleanup(func() { openSettingsDialog = previous })
+	posted := make(chan func(), 4)
+	app.uiPost = func(fn func()) { posted <- fn }
+
+	tester := ui.NewTester(app.settingsView, 820, 660)
+	tester.Frame()
+	app.settingsCategory.Set("backend")
+	tester.Frame()
+	if err := tester.Click("Choose Helper binary"); err != nil {
+		t.Fatalf("clicking Choose Helper binary: %v", err)
+	}
+	var opts mygo.OpenDialogOptions
+	select {
+	case opts = <-dialogs:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Choose did not open the file dialog")
+	}
+	if opts.Directory {
+		t.Fatalf("helper binary picker options = %+v, want a file picker", opts)
+	}
+	select {
+	case fn := <-posted:
+		app.uiPost = func(func()) {}
+		fn()
+	case <-time.After(2 * time.Second):
+		t.Fatal("chosen helper binary was not posted back")
+	}
+	saved, err := desktopclient.LoadProfile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.HelperBinary != "/tmp/picked-helper" {
+		t.Fatalf("saved HelperBinary = %q, want /tmp/picked-helper", saved.HelperBinary)
 	}
 }
 
@@ -115,70 +283,81 @@ func TestSettingsStatusShowsAsSettingsToastOnly(t *testing.T) {
 }
 
 func TestSettingsRoleSpecificTailscalePages(t *testing.T) {
-	app := testSettingsApp(t)
-	tester := ui.NewTester(app.settingsView, 820, 660)
-
 	// Server · Run backend in this app: backend controls here, exposure on Tailscale.
-	app.sfRole.Set(desktopclient.RoleServerApp)
-	app.settingsCategory.Set("backend")
-	tester.Frame()
-	if _, ok := tester.AccessByRole(ui.RoleButton, "Start backend"); !ok {
-		t.Fatalf("server-app backend page missing Start backend: %v", tester.Texts())
-	}
-	if _, ok := tester.AccessByRole(ui.RoleButton, "Check backend"); !ok {
-		t.Fatalf("server-app backend page missing Check backend: %v", tester.Texts())
-	}
-	app.settingsCategory.Set("tailscale")
-	tester.Frame()
-	if _, ok := tester.AccessByRole(ui.RoleSwitch, "Expose via Tailscale"); !ok {
-		t.Fatalf("server-app Tailscale page missing Expose toggle: %v", tester.Texts())
-	}
-	if tester.HasText("Docker Tailscale setup") {
-		t.Fatalf("server-app Tailscale page showed Docker setup: %v", tester.Texts())
-	}
+	t.Run("server app", func(t *testing.T) {
+		app := testSettingsApp(t)
+		// Set before mounting: the settings watchers ignore their mount
+		// value, so arranging the page does not save or reconnect.
+		app.sfRole.Set(desktopclient.RoleServerApp)
+		tester := ui.NewTester(app.settingsView, 820, 660)
+		app.settingsCategory.Set("backend")
+		tester.Frame()
+		if _, ok := tester.AccessByRole(ui.RoleButton, "Start backend"); !ok {
+			t.Fatalf("server-app backend page missing Start backend: %v", tester.Texts())
+		}
+		if _, ok := tester.AccessByRole(ui.RoleButton, "Check backend"); !ok {
+			t.Fatalf("server-app backend page missing Check backend: %v", tester.Texts())
+		}
+		app.settingsCategory.Set("tailscale")
+		tester.Frame()
+		if _, ok := tester.AccessByRole(ui.RoleSwitch, "Expose via Tailscale"); !ok {
+			t.Fatalf("server-app Tailscale page missing Expose toggle: %v", tester.Texts())
+		}
+		if tester.HasText("Docker Tailscale setup") {
+			t.Fatalf("server-app Tailscale page showed Docker setup: %v", tester.Texts())
+		}
+	})
 
 	// Server · Backend on this computer (Docker / CLI): local test here, Tailscale disabled with guidance.
-	app.sfRole.Set(desktopclient.RoleServerLocal)
-	app.settingsCategory.Set("backend")
-	app.connectionInfo.Set("Connected to local backend at http://127.0.0.1:8901")
-	tester.Frame()
-	if _, ok := tester.AccessByRole(ui.RoleButton, "Test local backend"); !ok {
-		t.Fatalf("server-local backend page missing Test local backend: %v", tester.Texts())
-	}
-	if !tester.HasText("Connected to local backend at http://127.0.0.1:8901") {
-		t.Fatalf("server-local connection target not shown: %v", tester.Texts())
-	}
-	app.settingsCategory.Set("tailscale")
-	tester.Frame()
-	if !tester.HasText("Docker Tailscale setup") {
-		t.Fatalf("server-local Tailscale page missing Docker setup guidance: %v", tester.Texts())
-	}
-	if _, ok := tester.AccessByRole(ui.RoleSwitch, "Expose via Tailscale"); ok {
-		t.Fatal("server-local Tailscale page must disable the Expose setting")
-	}
+	t.Run("server local", func(t *testing.T) {
+		app := testSettingsApp(t)
+		app.sfRole.Set(desktopclient.RoleServerLocal)
+		app.connectionInfo.Set("Connected to local backend at http://127.0.0.1:8901")
+		tester := ui.NewTester(app.settingsView, 820, 660)
+		app.settingsCategory.Set("backend")
+		tester.Frame()
+		if _, ok := tester.AccessByRole(ui.RoleButton, "Test local backend"); !ok {
+			t.Fatalf("server-local backend page missing Test local backend: %v", tester.Texts())
+		}
+		if !tester.HasText("Connected to local backend at http://127.0.0.1:8901") {
+			t.Fatalf("server-local connection target not shown: %v", tester.Texts())
+		}
+		app.settingsCategory.Set("tailscale")
+		tester.Frame()
+		if !tester.HasText("Docker Tailscale setup") {
+			t.Fatalf("server-local Tailscale page missing Docker setup guidance: %v", tester.Texts())
+		}
+		if _, ok := tester.AccessByRole(ui.RoleSwitch, "Expose via Tailscale"); ok {
+			t.Fatal("server-local Tailscale page must disable the Expose setting")
+		}
+	})
 
 	// Pure client: role hint here, connection settings and test on Tailscale.
-	app.sfRole.Set(desktopclient.RoleClient)
-	app.settingsCategory.Set("backend")
-	tester.Frame()
-	if !tester.HasText("Pure remote client. Tailscale is required; configure the client node and server endpoint under Tailscale.") {
-		t.Fatalf("pure client backend page missing role hint: %v", tester.Texts())
-	}
-	if _, ok := tester.AccessByRole(ui.RoleButton, "Open Tailscale settings"); !ok {
-		t.Fatalf("pure client backend page missing Tailscale shortcut: %v", tester.Texts())
-	}
-	app.settingsCategory.Set("tailscale")
-	app.connectionInfo.Set("Connected to botler-cj:8901 via Tailscale")
-	tester.Frame()
-	if !tester.HasText("Server endpoint") || !tester.HasText("Remote connection") {
-		t.Fatalf("pure client Tailscale page missing client fields: %v", tester.Texts())
-	}
-	if _, ok := tester.AccessByRole(ui.RoleButton, "Test connection"); !ok {
-		t.Fatalf("pure client Tailscale page missing Test connection: %v", tester.Texts())
-	}
-	if !tester.HasText("Connected to botler-cj:8901 via Tailscale") {
-		t.Fatalf("pure client connection target not shown: %v", tester.Texts())
-	}
+	t.Run("client", func(t *testing.T) {
+		app := testSettingsApp(t)
+		app.sfRole.Set(desktopclient.RoleClient)
+		app.connectionInfo.Set("Connected to botler-cj:8901 via Tailscale")
+		tester := ui.NewTester(app.settingsView, 820, 660)
+		app.settingsCategory.Set("backend")
+		tester.Frame()
+		if !tester.HasText("Pure remote client. Tailscale is required; configure the client node and server endpoint under Tailscale.") {
+			t.Fatalf("pure client backend page missing role hint: %v", tester.Texts())
+		}
+		if _, ok := tester.AccessByRole(ui.RoleButton, "Open Tailscale settings"); !ok {
+			t.Fatalf("pure client backend page missing Tailscale shortcut: %v", tester.Texts())
+		}
+		app.settingsCategory.Set("tailscale")
+		tester.Frame()
+		if !tester.HasText("Server endpoint") || !tester.HasText("Remote connection") {
+			t.Fatalf("pure client Tailscale page missing client fields: %v", tester.Texts())
+		}
+		if _, ok := tester.AccessByRole(ui.RoleButton, "Test connection"); !ok {
+			t.Fatalf("pure client Tailscale page missing Test connection: %v", tester.Texts())
+		}
+		if !tester.HasText("Connected to botler-cj:8901 via Tailscale") {
+			t.Fatalf("pure client connection target not shown: %v", tester.Texts())
+		}
+	})
 }
 
 func TestSystemPromptShowsDefaultAsMarkdown(t *testing.T) {
