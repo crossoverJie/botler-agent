@@ -14,16 +14,22 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func pollUntil(t *testing.T, what string, cond func() bool) {
+// uiPostQueue captures postMain callbacks so a test can run them on its own
+// goroutine, mirroring the UI loop and keeping reactive signals single-threaded.
+func uiPostQueue(app *desktopApp) <-chan func() {
+	posted := make(chan func(), 8)
+	app.uiPost = func(fn func()) { posted <- fn }
+	return posted
+}
+
+func runPosted(t *testing.T, posted <-chan func()) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
+	select {
+	case fn := <-posted:
+		fn()
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for a UI update")
 	}
-	t.Fatalf("timed out waiting for %s", what)
 }
 
 func newDataBackendServer(t *testing.T) *httptest.Server {
@@ -67,6 +73,7 @@ func TestDataPageBackendLoadsProjects(t *testing.T) {
 	t.Cleanup(app.cancel)
 	app.client = desktopclient.NewClient(server.URL, "token", server.Client())
 	app.conn.Set("External backend")
+	posted := uiPostQueue(app)
 
 	app.loadDataProjectsAsync()
 	// While the request is in flight the page shows the loading state.
@@ -78,9 +85,10 @@ func TestDataPageBackendLoadsProjects(t *testing.T) {
 	}
 
 	close(release)
-	pollUntil(t, "backend projects", func() bool {
-		return len(app.projects.Peek()) == 1 && !app.dataLoading.Peek()
-	})
+	runPosted(t, posted)
+	if got := app.projects.Peek(); len(got) != 1 || app.dataLoading.Peek() {
+		t.Fatalf("backend projects not applied: projects=%+v loading=%v", got, app.dataLoading.Peek())
+	}
 	if got := app.dataHomeDir.Peek(); got != "/srv/botler-home" {
 		t.Fatalf("data home dir = %q, want /srv/botler-home", got)
 	}
@@ -338,8 +346,12 @@ func TestDataPageBackendMissingProjectsFileShowsBackendPath(t *testing.T) {
 	t.Cleanup(app.cancel)
 	app.client = desktopclient.NewClient(server.URL, "token", server.Client())
 	app.conn.Set("External backend")
+	posted := uiPostQueue(app)
 	app.loadDataProjectsAsync()
-	pollUntil(t, "backend library", func() bool { return !app.dataLoading.Peek() })
+	runPosted(t, posted)
+	if app.dataLoading.Peek() {
+		t.Fatal("backend library load did not finish")
+	}
 	app.nav.Set("data")
 	tester := ui.NewTester(app.view, 1180, 780)
 	tester.Frame()
@@ -362,8 +374,12 @@ func TestDataPageBackendErrorShowsErrorInsteadOfEmptyState(t *testing.T) {
 	t.Cleanup(app.cancel)
 	app.client = desktopclient.NewClient(server.URL, "token", server.Client())
 	app.conn.Set("External backend")
+	posted := uiPostQueue(app)
 	app.loadDataProjectsAsync()
-	pollUntil(t, "backend error", func() bool { return !app.dataLoading.Peek() && app.projectError.Peek() != "" })
+	runPosted(t, posted)
+	if app.dataLoading.Peek() || app.projectError.Peek() == "" {
+		t.Fatalf("error state not applied: loading=%v err=%q", app.dataLoading.Peek(), app.projectError.Peek())
+	}
 	app.nav.Set("data")
 	tester := ui.NewTester(app.view, 1180, 780)
 	tester.Frame()
