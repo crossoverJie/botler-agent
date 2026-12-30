@@ -105,6 +105,9 @@ func ProfilePath() string { return filepath.Join(DesktopConfigDir(), "config.jso
 // CachePath is the persisted 200-message offline cache location.
 func CachePath() string { return filepath.Join(DesktopConfigDir(), "cache.json") }
 
+// QuickMessagesPath is where the desktop's quick chat phrases are kept.
+func QuickMessagesPath() string { return filepath.Join(DesktopConfigDir(), "quick-messages.json") }
+
 // AvatarImagePath is where an uploaded avatar is kept, copied and
 // normalized on upload so the original file can move or disappear.
 func AvatarImagePath() string { return filepath.Join(DesktopConfigDir(), "avatar.png") }

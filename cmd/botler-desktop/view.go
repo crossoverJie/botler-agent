@@ -66,6 +66,7 @@ func (a *desktopApp) view() {
 	a.agentPickerView()
 	a.dataRootPromptView()
 	a.imagePreviewView()
+	a.quickMessagesDialogView()
 	a.toastView(toastScopeMain)
 }
 
